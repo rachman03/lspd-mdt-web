@@ -1,10 +1,18 @@
 create table if not exists public.admin_profiles (
   user_id uuid primary key references auth.users (id) on delete cascade,
-  display_name text not null check (display_name = 'Rahman'),
+  display_name text not null,
   badge_number text not null unique check (badge_number = '000'),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+alter table public.admin_profiles
+  drop constraint if exists admin_profiles_display_name_check;
+update public.admin_profiles
+  set display_name = 'Admin'
+  where badge_number = '000';
+alter table public.admin_profiles
+  add constraint admin_profiles_display_name_check check (display_name = 'Admin');
 
 alter table public.admin_profiles enable row level security;
 revoke all on table public.admin_profiles from anon, authenticated;
@@ -58,7 +66,7 @@ create policy "Admins can append their own audit entries"
 -- Create a confirmed Auth user with the fixed internal email rahman-admin@lspd-mdt.local.
 -- After that, run this profile insert once from the SQL editor:
 -- insert into public.admin_profiles (user_id, display_name, badge_number)
--- select id, 'Rahman', '000'
+-- select id, 'Admin', '000'
 -- from auth.users
 -- where email = 'rahman-admin@lspd-mdt.local'
 -- on conflict (user_id) do update
