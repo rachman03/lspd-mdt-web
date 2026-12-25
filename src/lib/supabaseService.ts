@@ -1,5 +1,5 @@
 import { supabase, isSupabaseConfigured } from './supabaseClient';
-import { Citizen, Vehicle, CriminalReport, Detainee, DispatchCall, Charge, DigitalEvidence, Officer, AttendanceRecord, ActivityLog } from '../types';
+import { Citizen, Vehicle, CriminalReport, Detainee, DispatchCall, Charge, DigitalEvidence, Officer, OfficerRank, AttendanceRecord, ActivityLog } from '../types';
 
 // Check if Supabase keys are configured
 export const isSupabaseEnabled = (): boolean => {
@@ -518,6 +518,24 @@ export const supabaseService = {
       return (data || []).map(mapOfficerFromDb);
     } catch (e) {
       console.error('Supabase fetchOfficers error:', e);
+      return null;
+    }
+  },
+  async fetchAdminRoster(): Promise<(Officer & { pin: string })[] | null> {
+    if (!isSupabaseEnabled()) return null;
+    try {
+      const { data, error } = await supabase.from('admin_roster_public').select('display_name');
+      if (error) throw error;
+      return (data || []).map((row) => ({
+        badgeNumber: '000',
+        name: row.display_name,
+        rank: OfficerRank.ADMINISTRATOR,
+        rankLevel: 9,
+        onDuty: false,
+        pin: '',
+      }));
+    } catch (e) {
+      console.error('Supabase fetchAdminRoster error:', e);
       return null;
     }
   },

@@ -66,7 +66,8 @@ export const OfficerRoster: React.FC = () => {
   // Role Checker
   const isChief = currentOfficer?.rank === OfficerRank.CHIEF;
   const isDeputy = currentOfficer?.rank === OfficerRank.DEPUTY_CHIEF;
-  const canManage = isChief || isDeputy;
+  const isAdministrator = currentOfficer?.rank === OfficerRank.ADMINISTRATOR;
+  const canManage = isAdministrator || isChief || isDeputy;
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,8 +84,9 @@ export const OfficerRoster: React.FC = () => {
     const q = searchQuery.toLowerCase();
     return (
       off.name.toLowerCase().includes(q) ||
-      off.badgeNumber.toLowerCase().includes(q) ||
-      off.rank.toLowerCase().includes(q)
+      (off.rank !== OfficerRank.ADMINISTRATOR && off.badgeNumber.toLowerCase().includes(q)) ||
+      off.rank.toLowerCase().includes(q) ||
+      off.division?.toLowerCase().includes(q)
     );
   });
 
@@ -94,7 +96,7 @@ export const OfficerRoster: React.FC = () => {
     setSuccessMsg('');
 
     if (!canManage) {
-      setErrorMsg('Hanya Kepala Polisi atau petugas berwenang yang diizinkan mendaftarkan anggota baru!');
+      setErrorMsg('Hanya Administrator, Kepala Polisi, atau Deputi Kepala Polisi yang dapat mendaftarkan anggota baru!');
       return;
     }
 
@@ -104,6 +106,11 @@ export const OfficerRoster: React.FC = () => {
     }
 
     const cleanBadge = newBadge.trim().toUpperCase().replace(/^LSPD-/, '');
+
+    if (cleanBadge === '000') {
+      setErrorMsg('Nomor Lencana LSPD-000 khusus untuk akun Administrator.');
+      return;
+    }
     
     // Check duplication
     const duplicate = registeredOfficers.find(o => o.badgeNumber === cleanBadge);
@@ -306,77 +313,91 @@ export const OfficerRoster: React.FC = () => {
           ) : (
             filteredOfficers.map((off) => {
               const isCurrent = off.badgeNumber === currentOfficer?.badgeNumber;
+              const isSystemAdministrator = off.rank === OfficerRank.ADMINISTRATOR;
               return (
                 <div
                   key={off.badgeNumber}
-                  className={`flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-md border text-left transition-colors ${
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg border text-left transition-all ${
                     isCurrent 
-                      ? 'bg-sky-950/20 border-sky-850/60' 
-                      : 'bg-slate-950 border-slate-850 hover:border-slate-800'
+                      ? 'bg-gradient-to-r from-sky-950/35 to-slate-950 border-sky-700/50 shadow-md shadow-sky-950/20'
+                      : 'bg-slate-950/80 border-slate-800 hover:border-slate-600 hover:bg-slate-900/80'
                   }`}
                 >
-                  <div className="flex items-center space-x-3.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-4">
                     {off.avatar ? (
                       <img 
                         src={off.avatar} 
                         alt={off.name} 
-                        className={`w-10 h-10 rounded-md object-cover border ${
+                        className={`w-14 h-14 shrink-0 rounded-lg object-cover border-2 ${
                           off.rankLevel >= 5 
-                            ? 'border-amber-500/50 shadow-md shadow-amber-500/5' 
-                            : 'border-slate-805/70'
+                            ? 'border-amber-500/50 shadow-md shadow-amber-500/10'
+                            : 'border-slate-700'
                         }`}
                         referrerPolicy="no-referrer"
                       />
                     ) : (
-                      <div className={`p-2 rounded-md ${
+                      <div className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-lg ${
                         off.rankLevel >= 5 
-                          ? 'bg-amber-955/40 text-amber-500 border border-amber-900/50' 
-                          : 'bg-slate-900 text-slate-400 border border-slate-800'
+                          ? 'bg-amber-950/40 text-amber-400 border border-amber-800/50'
+                          : 'bg-slate-900 text-slate-400 border border-slate-700'
                       }`}>
-                        <Shield className="w-5 h-5" />
+                        <User className="w-6 h-6" />
                       </div>
                     )}
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="text-xs font-bold font-mono text-slate-100">{off.name}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-bold font-mono text-slate-100">{off.name}</span>
                         {isCurrent && (
-                          <span className="text-[8.5px] bg-emerald-950 border border-emerald-900 text-emerald-400 px-1.5 py-0.2 rounded font-mono uppercase font-bold tracking-wider">
-                            ON-DUTY ANDA
+                          <span className="text-[8.5px] bg-emerald-950 border border-emerald-900 text-emerald-400 px-1.5 py-0.5 rounded font-mono uppercase font-bold tracking-wider">
+                            {isSystemAdministrator ? 'ADMIN SESSION' : 'ON-DUTY ANDA'}
                           </span>
                         )}
                         {off.onDuty && !isCurrent && (
-                          <span className="text-[8.5px] bg-sky-950 border border-sky-900 text-sky-400 px-1.5 py-0.2 rounded font-mono uppercase font-bold tracking-wider">
+                          <span className="text-[8.5px] bg-sky-950 border border-sky-900 text-sky-400 px-1.5 py-0.5 rounded font-mono uppercase font-bold tracking-wider">
                             ON-DUTY
                           </span>
                         )}
                       </div>
-                      <p className="text-[10px] text-slate-455 mt-1 font-mono flex flex-wrap items-center gap-1">
-                        <span>Lencana: <span className="text-sky-400 font-bold">LSPD-{off.badgeNumber}</span></span>
-                        <span className="text-slate-700">|</span>
-                        <span>Pangkat: <span className="text-slate-300">{off.rank}</span></span>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono">
+                        <span className="inline-flex items-center gap-1 rounded border border-sky-500/25 bg-sky-500/10 px-2 py-1 text-[9px] font-bold tracking-wide text-sky-300">
+                          <Shield className="h-3 w-3" />
+                          {isSystemAdministrator ? 'IDENTITAS ADMIN' : `LSPD-${off.badgeNumber}`}
+                        </span>
+                        <span className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[9px] font-bold tracking-wide ${
+                          off.rankLevel >= 5
+                            ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
+                            : 'border-slate-700 bg-slate-900 text-slate-300'
+                        }`}>
+                          <Award className="h-3 w-3" />
+                          {off.rank}
+                        </span>
                         {off.division && (
-                          <>
-                            <span className="text-slate-700">|</span>
-                            <span className="bg-sky-500/10 text-sky-400 border border-sky-500/20 px-1.5 py-0.2 rounded text-[8.5px] font-bold tracking-wide uppercase">
-                              {off.division}
-                            </span>
-                          </>
+                          <span className="inline-flex items-center gap-1 rounded border border-cyan-500/20 bg-cyan-500/10 px-2 py-1 text-[9px] font-bold tracking-wide text-cyan-300">
+                            <ShieldCheck className="h-3 w-3" />
+                            {off.division}
+                          </span>
                         )}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2 mt-1">
-                        <span className="text-[9px] bg-rose-500/10 text-rose-400 border border-rose-500/20 px-1.5 py-0.5 rounded font-bold font-mono tracking-wide uppercase flex items-center gap-1">
-                          <FileText className="w-2.5 h-2.5 text-rose-400" />
+                        <span className="inline-flex items-center gap-1 rounded border border-rose-500/20 bg-rose-500/10 px-2 py-1 text-[9px] font-bold tracking-wide text-rose-300">
+                          <FileText className="h-3 w-3" />
                           {getOfficerReportCount(off.badgeNumber, off.name)} LAPORAN
                         </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="text-[9.5px] text-slate-500 font-mono">
-                          PIN Akses MDT: [ {canManage || isCurrent ? off.pin : '••••'} ]
+                          {isSystemAdministrator
+                            ? 'Badge dan password admin tidak ditampilkan.'
+                            : `PIN Akses MDT: [ ${canManage || isCurrent ? off.pin : '••••'} ]`}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="mt-3 sm:mt-0 flex items-center space-x-2 self-end sm:self-auto font-mono">
-                    {off.rankLevel >= 5 ? (
+                  <div className="flex flex-wrap items-center justify-end gap-2 self-end font-mono sm:self-auto">
+                    {isSystemAdministrator ? (
+                      <span className="text-[9px] font-bold text-violet-300 bg-violet-950/30 border border-violet-900/40 px-2 py-0.5 rounded uppercase">
+                        System Admin
+                      </span>
+                    ) : off.rankLevel >= 5 ? (
                       <span className="text-[9px] font-bold text-amber-500 bg-amber-955/20 border border-amber-900/40 px-2 py-0.5 rounded uppercase">
                         High Command
                       </span>
@@ -386,7 +407,7 @@ export const OfficerRoster: React.FC = () => {
                       </span>
                     )}
                     
-                    {canManage && (
+                    {canManage && !isSystemAdministrator && (
                       <div className="flex items-center space-x-1.5">
                         <button
                           onClick={() => {
@@ -659,6 +680,7 @@ export const OfficerRoster: React.FC = () => {
                   <option value={OfficerRank.LIEUTENANT}>Lieutenant (Letnan)</option>
                   <option value={OfficerRank.CAPTAIN}>Captain (Kapten)</option>
                   <option value={OfficerRank.COMMANDER}>Commander (Komandan)</option>
+                  <option value={OfficerRank.ASSISTANT_CHIEF}>Assistant Chief of Police (ACP)</option>
                   <option value={OfficerRank.DEPUTY_CHIEF}>Deputy Chief of Police (Deputi COP)</option>
                   <option value={OfficerRank.CHIEF}>Chief of Police (Kepala Polisi / COP)</option>
                   <option value={OfficerRank.GOVERNMENT}>Government (Pemerintah)</option>
@@ -680,6 +702,8 @@ export const OfficerRoster: React.FC = () => {
                   <option value={OfficerDivision.INTERNAL_AFFAIRS}>Internal Affairs (IA / Investigasi Internal)</option>
                   <option value={OfficerDivision.TRD}>Training & Recruitment Division (TRD)</option>
                   <option value={OfficerDivision.PUBLIC_ADMIN}>Public Administration (Humas & Adum)</option>
+                  <option value={OfficerDivision.POLICE_MEDIC}>Police Medic (POLMED)</option>
+                  <option value={OfficerDivision.BUREAU}>Bureau (Biro)</option>
                 </select>
               </div>
 
@@ -1017,6 +1041,7 @@ export const OfficerRoster: React.FC = () => {
                     <option value={OfficerRank.LIEUTENANT}>Lieutenant (Letnan)</option>
                     <option value={OfficerRank.CAPTAIN}>Captain (Kapten)</option>
                     <option value={OfficerRank.COMMANDER}>Commander (Komandan)</option>
+                    <option value={OfficerRank.ASSISTANT_CHIEF}>Assistant Chief of Police (ACP)</option>
                     <option value={OfficerRank.DEPUTY_CHIEF}>Deputy Chief of Police (Deputi COP)</option>
                     <option value={OfficerRank.CHIEF}>Chief of Police (Kepala Polisi / COP)</option>
                     <option value={OfficerRank.GOVERNMENT}>Government (Pemerintah)</option>
@@ -1038,6 +1063,8 @@ export const OfficerRoster: React.FC = () => {
                     <option value={OfficerDivision.INTERNAL_AFFAIRS}>Internal Affairs (IA / Investigasi Internal)</option>
                     <option value={OfficerDivision.TRD}>Training & Recruitment Division (TRD)</option>
                     <option value={OfficerDivision.PUBLIC_ADMIN}>Public Administration (Humas & Adum)</option>
+                    <option value={OfficerDivision.POLICE_MEDIC}>Police Medic (POLMED)</option>
+                    <option value={OfficerDivision.BUREAU}>Bureau (Biro)</option>
                   </select>
                 </div>
 

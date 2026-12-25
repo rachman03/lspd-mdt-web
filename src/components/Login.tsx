@@ -1,20 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { useMdt } from '../context/MdtContext';
-import { Shield, Eye, EyeOff, Terminal, Clock, ShieldAlert, KeyRound } from 'lucide-react';
+import { Shield, Eye, EyeOff, Terminal, Clock, ShieldAlert } from 'lucide-react';
 import { motion } from 'motion/react';
 import lspdLogo from '../assets/images/lspd_logo_1781980741624.jpg';
 import lspdTacticalBanner from '../assets/images/lspd_tactical_banner_1784039135073.jpg';
 import lspdTacticalBadge from '../assets/images/lspd_tactical_badge_1784039151998.jpg';
 
 export const Login: React.FC = () => {
-  const { loginOfficer } = useMdt();
+  const { loginOfficer, loginAdmin } = useMdt();
   const [badgeNumber, setBadgeNumber] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [currentTime, setCurrentTime] = useState<string>('');
   const [currentDate, setCurrentDate] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [showDemoCreds, setShowDemoCreds] = useState(false);
 
   useEffect(() => {
     const updateTime = () => {
@@ -27,7 +26,7 @@ export const Login: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!badgeNumber.trim()) {
       setErrorMsg('Nomor Lencana wajib diisi.');
@@ -38,7 +37,10 @@ export const Login: React.FC = () => {
       return;
     }
     
-    const res = loginOfficer(badgeNumber, pin);
+    const cleanBadge = badgeNumber.trim().toUpperCase().replace(/^LSPD-/, '');
+    const res = cleanBadge === '000'
+      ? await loginAdmin(pin)
+      : loginOfficer(badgeNumber, pin);
     if (!res.success) {
       setErrorMsg(res.error || 'Akses Ditolak.');
     }
@@ -94,7 +96,7 @@ export const Login: React.FC = () => {
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <div className="text-center pb-2 border-b border-slate-850">
-            <p className="text-xs text-slate-400">Pintu Gerbang Data Terpusat Kepolisian. Masuk menggunakan Nomor Lencana (Badge) & PIN sandi Anda.</p>
+            <p className="text-xs text-slate-400">Pintu Gerbang Data Terpusat Kepolisian. Masuk menggunakan Nomor Lencana (Badge) & PIN akses.</p>
           </div>
 
           {errorMsg && (
@@ -126,11 +128,12 @@ export const Login: React.FC = () => {
 
           {/* Access PIN */}
           <div className="space-y-1">
-            <label className="block text-xs font-mono font-semibold text-slate-300 uppercase tracking-wider">PIN Akses Keamanan (LSPD PIN)</label>
+            <label className="block text-xs font-mono font-semibold text-slate-300 uppercase tracking-wider">PIN / Password Akses</label>
             <div className="relative">
               <input
                 id="login-pin-input"
                 type={showPin ? 'text' : 'password'}
+                autoComplete="off"
                 placeholder="••••"
                 value={pin}
                 onChange={(e) => {
@@ -144,11 +147,12 @@ export const Login: React.FC = () => {
                 type="button"
                 onClick={() => setShowPin(!showPin)}
                 className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-200"
+                aria-label={showPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
               >
                 {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
-            <p className="text-[9.5px] text-slate-500 italic font-mono pt-1">Hanya petugas terdaftar yang dapat memverifikasi PIN keamanan.</p>
+            <p className="text-[9.5px] text-slate-500 italic font-mono pt-1">Badge administrator memakai password Supabase yang kuat; akun petugas memakai PIN terdaftar.</p>
           </div>
 
           <button
@@ -168,53 +172,6 @@ export const Login: React.FC = () => {
           </p>
         </div>
       </motion.div>
-
-      <button
-        onClick={() => setShowDemoCreds(!showDemoCreds)}
-        className="text-[10px] text-slate-600 hover:text-slate-400 font-mono transition-colors focus:outline-none mb-4 cursor-pointer"
-      >
-        {showDemoCreds ? '[ Sembunyikan Sandi Demo ]' : '[ Tampilkan Sandi Demo ]'}
-      </button>
-
-      {/* Demo credentials helper card */}
-      {showDemoCreds && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.4 }}
-          className="w-full max-w-md bg-slate-900 border border-slate-800/80 rounded-lg p-4 font-mono text-xs text-left"
-        >
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2">
-            <div className="flex items-center space-x-1.5 text-sky-450 font-bold">
-              <KeyRound className="w-4 h-4" />
-              <span className="uppercase text-[11px] tracking-wider">KREDENSIAL DEMO KEPOLISIAN</span>
-            </div>
-            <button
-              onClick={() => setShowDemoCreds(false)}
-              className="text-[10px] text-slate-500 hover:text-slate-300"
-            >
-              [Sembunyikan]
-            </button>
-          </div>
-          <div className="space-y-1.5 text-slate-400 text-[11px] divide-y divide-slate-850">
-            <div className="py-1 flex justify-between">
-              <span>Chief Charles Davis (Badge #01):</span>
-              <span className="text-sky-400 font-bold">LSPD-01 | PIN: 1010</span>
-            </div>
-            <div className="py-1 flex justify-between">
-              <span>Lt. Alice Miller (Badge #05):</span>
-              <span className="text-sky-400 font-bold">LSPD-05 | PIN: 1005</span>
-            </div>
-            <div className="py-1 flex justify-between">
-              <span>Sgt. Jack Bennett (Badge #21):</span>
-              <span className="text-sky-400 font-bold">LSPD-21 | PIN: 1021</span>
-            </div>
-          </div>
-          <p className="text-[10px] text-slate-500 italic mt-2 text-center">
-            *Setelah masuk, Anda dapat mendaftarkan akun polisi baru di tab menu Anggota Roster.
-          </p>
-        </motion.div>
-      )}
 
       {/* Modern credit brand label */}
       <div className="mt-8 text-center text-[10px] font-mono text-slate-600 tracking-wider">

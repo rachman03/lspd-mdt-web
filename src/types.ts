@@ -5,8 +5,10 @@ export enum OfficerRank {
   LIEUTENANT = 'Lieutenant',
   CAPTAIN = 'Captain',
   COMMANDER = 'Commander',
+  ASSISTANT_CHIEF = 'Assistant Chief of Police (ACP)',
   DEPUTY_CHIEF = 'Deputy Chief of Police',
   CHIEF = 'Chief of Police',
+  ADMINISTRATOR = 'System Administrator',
   GOVERNMENT = 'Government'
 }
 
@@ -16,7 +18,9 @@ export enum OfficerDivision {
   CIB = 'Criminal Investigation Bureau (CIB)',
   INTERNAL_AFFAIRS = 'Internal Affairs (IA)',
   TRD = 'Training & Recruitment (TRD)',
-  PUBLIC_ADMIN = 'Public Administration'
+  PUBLIC_ADMIN = 'Public Administration',
+  POLICE_MEDIC = 'Police Medic (POLMED)',
+  BUREAU = 'Bureau (Biro)'
 }
 
 export interface Officer {

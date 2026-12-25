@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useMdt } from '../context/MdtContext';
 import { OfficerRank, OfficerDivision } from '../types';
-import { Shield, FileText, Target, Car, Scale, GraduationCap, Megaphone, Trophy, Award, Search, Users, ChevronRight } from 'lucide-react';
+import { Shield, FileText, Target, Car, Scale, GraduationCap, Megaphone, Trophy, Award, Search, Users, ChevronRight, Cross, Building2 } from 'lucide-react';
 import { motion } from 'motion/react';
 
 // Division Banner Images
@@ -11,6 +11,7 @@ import lspdCibImg from '../assets/images/lspd_division_cib_1784039916451.jpg';
 import lspdIaImg from '../assets/images/lspd_division_ia_1784039932311.jpg';
 import lspdTrdImg from '../assets/images/lspd_division_trd_1784039946381.jpg';
 import lspdPublicImg from '../assets/images/lspd_division_public_1784039962392.jpg';
+import lspdPolmedImg from '../assets/images/lspd_division_polmed.jpg';
 
 export const PerformanceBoard: React.FC = () => {
   const {
@@ -24,6 +25,7 @@ export const PerformanceBoard: React.FC = () => {
   const [selectedDivisionFilter, setSelectedDivisionFilter] = useState<'ALL' | OfficerDivision>('ALL');
 
   const isGovernment = currentOfficer?.rank === OfficerRank.GOVERNMENT;
+  const isAdministrator = currentOfficer?.rank === OfficerRank.ADMINISTRATOR;
 
   // Helper to count reports for a specific officer
   const getOfficerReportCount = (badge: string, name: string) => {
@@ -130,6 +132,28 @@ export const PerformanceBoard: React.FC = () => {
       icon: Megaphone,
       spec: 'Press Release Dispatch • Media Relations',
       image: lspdPublicImg,
+    },
+    {
+      id: OfficerDivision.POLICE_MEDIC,
+      title: 'Police Medic (POLMED)',
+      slogan: 'Respons Medis & Evakuasi Petugas',
+      description: 'Memberikan pertolongan medis awal, mengevakuasi korban, dan berkoordinasi dengan layanan kesehatan saat operasi berlangsung.',
+      themeColor: 'border-red-500/20 text-red-400 hover:border-red-500/50 hover:bg-red-500/5 bg-red-950/5',
+      tagColor: 'bg-red-500/10 text-red-400 border-red-500/20',
+      icon: Cross,
+      spec: 'First Response • Medical Evacuation',
+      image: lspdPolmedImg,
+    },
+    {
+      id: OfficerDivision.BUREAU,
+      title: 'Bureau (Biro)',
+      slogan: 'Koordinasi & Administrasi Departemen',
+      description: 'Mendukung koordinasi, administrasi, dan pelaksanaan fungsi kepolisian sesuai penugasan biro.',
+      themeColor: 'border-indigo-500/20 text-indigo-400 hover:border-indigo-500/50 hover:bg-indigo-500/5 bg-indigo-950/5',
+      tagColor: 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20',
+      icon: Building2,
+      spec: 'Department Coordination • Administration',
+      image: lspdPublicImg,
     }
   ];
 
@@ -161,7 +185,7 @@ export const PerformanceBoard: React.FC = () => {
             </h2>
           </div>
           <span className="text-[10px] bg-slate-950 border border-slate-850 text-slate-500 px-2 py-0.5 rounded font-mono uppercase tracking-wider">
-            6 Departemen Terdaftar
+            {divisionConfigs.length} Departemen Terdaftar
           </span>
         </div>
 
@@ -179,12 +203,18 @@ export const PerformanceBoard: React.FC = () => {
               >
                 {/* Division Image Banner */}
                 <div className="h-28 w-full relative overflow-hidden border-b border-slate-900/50">
-                  <img 
-                    src={div.image} 
-                    alt={div.title}
-                    className="w-full h-full object-cover brightness-[0.55] contrast-[1.05] hover:scale-105 transition-transform duration-500"
-                    referrerPolicy="no-referrer"
-                  />
+                  {div.image ? (
+                    <img
+                      src={div.image}
+                      alt={div.title}
+                      className="w-full h-full object-cover brightness-[0.55] contrast-[1.05] hover:scale-105 transition-transform duration-500"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900">
+                      <IconComponent className="h-12 w-12 opacity-20" />
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/45 to-transparent"></div>
                   
                   {/* Floating active count badge on top of image */}
@@ -248,7 +278,7 @@ export const PerformanceBoard: React.FC = () => {
                       </div>
                     )}
 
-                    {!isGovernment && (
+                    {!isGovernment && !isAdministrator && (
                       <button
                         onClick={() => {
                           if (currentOfficer) {

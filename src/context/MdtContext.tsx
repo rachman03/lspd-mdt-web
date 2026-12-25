@@ -4,6 +4,8 @@ import { MOCK_CITIZENS, MOCK_VEHICLES, MOCK_REPORTS, MOCK_DETAINEES, MOCK_DISPAT
 import { supabaseService, isSupabaseEnabled, mapReportFromDb } from '../lib/supabaseService';
 import { supabase } from '../lib/supabaseClient';
 
+const ADMIN_AUTH_EMAIL = 'rahman-admin@lspd-mdt.local';
+
 interface MdtContextType {
   currentOfficer: Officer | null;
   citizens: Citizen[];
@@ -13,7 +15,8 @@ interface MdtContextType {
   dispatchCalls: DispatchCall[];
   activityLogs: ActivityLog[];
   loginOfficer: (badge: string, pin: string) => { success: boolean; error?: string };
-  logoutOfficer: () => void;
+  loginAdmin: (password: string) => Promise<{ success: boolean; error?: string }>;
+  logoutOfficer: () => Promise<void>;
   addCitizen: (citizen: Omit<Citizen, 'convictions' | 'avatar'> & { avatar?: string }) => void;
   updateCitizen: (id: string, updates: Partial<Citizen>) => void;
   deleteCitizen: (id: string) => void;
@@ -130,6 +133,10 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!saved) return null;
     try {
       const parsed = JSON.parse(saved);
+      if (parsed?.rank === OfficerRank.ADMINISTRATOR) {
+        localStorage.removeItem('lspd_current_officer');
+        return null;
+      }
       return parsed && typeof parsed === 'object' ? parsed : null;
     } catch (e) {
       console.warn('Error parsing current officer:', e);
@@ -146,12 +153,89 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       { badgeNumber: '21', name: 'Jack Bennett', rank: OfficerRank.SERGEANT, rankLevel: 3, onDuty: true, pin: '1021', avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=200', division: OfficerDivision.PATROL_TRAFFIC },
       { badgeNumber: '99', name: 'Governor Archer', rank: OfficerRank.GOVERNMENT, rankLevel: 1, onDuty: true, pin: '9999', avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&q=80&w=200' }
     ];
-    return getLocalArray('lspd_registered_officers', defaultOfficers);
+    return getLocalArray('lspd_registered_officers', defaultOfficers)
+      .filter((officer) => officer.rank !== OfficerRank.ADMINISTRATOR);
   });
 
+  const persistCurrentOfficer = (officer: Officer | null) => {
+    if (!officer || officer.rank === OfficerRank.ADMINISTRATOR) {
+      localStorage.removeItem('lspd_current_officer');
+      return;
+    }
+    localStorage.setItem('lspd_current_officer', JSON.stringify(officer));
+  };
+
   useEffect(() => {
-    localStorage.setItem('lspd_registered_officers', JSON.stringify(registeredOfficers));
+    localStorage.setItem(
+      'lspd_registered_officers',
+      JSON.stringify(registeredOfficers.filter((officer) => officer.rank !== OfficerRank.ADMINISTRATOR))
+    );
   }, [registeredOfficers]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const restoreAdminSession = async () => {
+      if (!isSupabaseEnabled()) return;
+
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) {
+        console.error('Supabase admin session restore error:', sessionError);
+        return;
+      }
+
+      const userId = sessionData.session?.user.id;
+      if (!userId) return;
+
+      const { data: profile, error: profileError } = await supabase
+        .from('admin_profiles')
+        .select('display_name, badge_number')
+        .eq('user_id', userId)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (profileError) {
+        console.error('Supabase admin profile restore error:', profileError);
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) console.error('Supabase invalid admin session sign-out error:', signOutError);
+        return;
+      }
+
+      if (!profile || !isMounted) {
+        if (!profile) {
+          const { error: signOutError } = await supabase.auth.signOut();
+          if (signOutError) console.error('Supabase unregistered admin sign-out error:', signOutError);
+        }
+        return;
+      }
+
+      const adminOfficer: Officer = {
+        badgeNumber: profile.badge_number,
+        name: profile.display_name,
+        rank: OfficerRank.ADMINISTRATOR,
+        rankLevel: 9,
+        onDuty: false,
+      };
+      setCurrentOfficer(adminOfficer);
+      persistCurrentOfficer(adminOfficer);
+    };
+
+    void restoreAdminSession().catch((error) => {
+      console.error('Unexpected Supabase admin session restore error:', error);
+    });
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setCurrentOfficer((officer) =>
+          officer?.rank === OfficerRank.ADMINISTRATOR ? null : officer
+        );
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
 
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() => {
     const defaultAttendance: AttendanceRecord[] = [
@@ -348,9 +432,15 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       
       console.log('Koneksi Supabase terdeteksi! Memuat data terbaru dari Cloud...');
       try {
-        const dbOfficers = await supabaseService.fetchOfficers();
+        const [dbOfficers, dbAdminRoster] = await Promise.all([
+          supabaseService.fetchOfficers(),
+          supabaseService.fetchAdminRoster(),
+        ]);
         if (dbOfficers !== null) {
-          setRegisteredOfficers(dbOfficers);
+          setRegisteredOfficers([
+            ...dbOfficers.filter((officer) => officer.rank !== OfficerRank.ADMINISTRATOR),
+            ...(dbAdminRoster || []),
+          ]);
         }
 
         const dbCitizens = await supabaseService.fetchCitizens();
@@ -605,7 +695,7 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       division: found.division,
     };
     setCurrentOfficer(officer);
-    localStorage.setItem('lspd_current_officer', JSON.stringify(officer));
+    persistCurrentOfficer(officer);
 
     // Log login activity
     const logNewSession: ActivityLog = {
@@ -645,10 +735,73 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: true };
   };
 
+  const loginAdmin = async (password: string): Promise<{ success: boolean; error?: string }> => {
+    if (!isSupabaseEnabled()) {
+      return { success: false, error: 'Login admin memerlukan koneksi Supabase yang aktif.' };
+    }
+
+    try {
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+        email: ADMIN_AUTH_EMAIL,
+        password,
+      });
+      if (authError || !authData.user) {
+        return { success: false, error: 'Email atau password admin tidak valid.' };
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from('admin_profiles')
+        .select('display_name, badge_number')
+        .eq('user_id', authData.user.id)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (profileError || !profile) {
+        if (profileError) console.error('Supabase admin profile lookup error:', profileError);
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) console.error('Supabase unregistered admin sign-out error:', signOutError);
+        return { success: false, error: 'Akun ini belum terdaftar sebagai admin aktif.' };
+      }
+
+      const officer: Officer = {
+        badgeNumber: profile.badge_number,
+        name: profile.display_name,
+        rank: OfficerRank.ADMINISTRATOR,
+        rankLevel: 9,
+        onDuty: false,
+      };
+      const loginLog: ActivityLog = {
+        id: `LOG-${Math.floor(100000 + Math.random() * 900000)}`,
+        timestamp: new Date().toISOString(),
+        officerName: officer.name,
+        officerBadge: 'ADMIN',
+        action: 'LOGIN',
+        module: 'SYSTEM',
+        description: `Administrator ${officer.name} masuk ke MDT.`,
+        details: JSON.stringify({ role: 'ADMINISTRATOR' }),
+      };
+      const auditSaved = await supabaseService.insertActivityLog(loginLog);
+      if (!auditSaved) {
+        const { error: signOutError } = await supabase.auth.signOut();
+        if (signOutError) console.error('Supabase admin audit failure sign-out error:', signOutError);
+        return { success: false, error: 'Login dibatalkan karena aktivitas admin gagal dicatat ke Audit Logs.' };
+      }
+
+      setActivityLogs((prev) => [loginLog, ...prev]);
+      setCurrentOfficer(officer);
+      persistCurrentOfficer(officer);
+      return { success: true };
+    } catch (error) {
+      console.error('Supabase admin login error:', error);
+      return { success: false, error: 'Tidak dapat menghubungi Supabase untuk login admin.' };
+    }
+  };
+
   const registerOfficer = (badge: string, name: string, rank: OfficerRank, pin: string, avatar?: string, division?: OfficerDivision) => {
     let level = 1;
     switch (rank) {
       case OfficerRank.CHIEF: level = 8; break;
+      case OfficerRank.ASSISTANT_CHIEF: level = 7; break;
       case OfficerRank.DEPUTY_CHIEF: level = 7; break;
       case OfficerRank.COMMANDER: level = 6; break;
       case OfficerRank.CAPTAIN: level = 5; break;
@@ -695,10 +848,10 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return updated;
     });
 
-    if (currentOfficer && currentOfficer.badgeNumber === cleanBadge) {
+    if (currentOfficer && currentOfficer.rank !== OfficerRank.ADMINISTRATOR && currentOfficer.badgeNumber === cleanBadge) {
       const updatedCurrent = { ...currentOfficer, division };
       setCurrentOfficer(updatedCurrent);
-      localStorage.setItem('lspd_current_officer', JSON.stringify(updatedCurrent));
+      persistCurrentOfficer(updatedCurrent);
     }
   };
 
@@ -707,6 +860,7 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let level = 1;
     switch (rank) {
       case OfficerRank.CHIEF: level = 8; break;
+      case OfficerRank.ASSISTANT_CHIEF: level = 7; break;
       case OfficerRank.DEPUTY_CHIEF: level = 7; break;
       case OfficerRank.COMMANDER: level = 6; break;
       case OfficerRank.CAPTAIN: level = 5; break;
@@ -726,10 +880,10 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return updated;
     });
 
-    if (currentOfficer && currentOfficer.badgeNumber === cleanBadge) {
+    if (currentOfficer && currentOfficer.rank !== OfficerRank.ADMINISTRATOR && currentOfficer.badgeNumber === cleanBadge) {
       const updatedCurrent = { ...currentOfficer, rank, rankLevel: level, division };
       setCurrentOfficer(updatedCurrent);
-      localStorage.setItem('lspd_current_officer', JSON.stringify(updatedCurrent));
+      persistCurrentOfficer(updatedCurrent);
     }
   };
 
@@ -751,10 +905,10 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     // update currentOfficer if they are currently logged in
-    if (currentOfficer && currentOfficer.badgeNumber === cleanBadge) {
+    if (currentOfficer && currentOfficer.rank !== OfficerRank.ADMINISTRATOR && currentOfficer.badgeNumber === cleanBadge) {
       const updatedCurrent = { ...currentOfficer, onDuty: newDutyState };
       setCurrentOfficer(updatedCurrent);
-      localStorage.setItem('lspd_current_officer', JSON.stringify(updatedCurrent));
+      persistCurrentOfficer(updatedCurrent);
     }
 
     const today = new Date().toISOString().split('T')[0];
@@ -814,11 +968,35 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (currentOfficer) {
       const updatedCurrent = { ...currentOfficer, onDuty: false };
       setCurrentOfficer(updatedCurrent);
-      localStorage.setItem('lspd_current_officer', JSON.stringify(updatedCurrent));
+      persistCurrentOfficer(updatedCurrent);
     }
   };
 
-  const logoutOfficer = () => {
+  const logoutOfficer = async () => {
+    if (currentOfficer?.rank === OfficerRank.ADMINISTRATOR) {
+      const logoutLog: ActivityLog = {
+        id: `LOG-${Math.floor(100000 + Math.random() * 900000)}`,
+        timestamp: new Date().toISOString(),
+        officerName: currentOfficer.name,
+        officerBadge: 'ADMIN',
+        action: 'LOGOUT',
+        module: 'SYSTEM',
+        description: `Administrator ${currentOfficer.name} keluar dari MDT.`,
+      };
+      setActivityLogs((prev) => [logoutLog, ...prev]);
+      const auditSaved = await supabaseService.insertActivityLog(logoutLog);
+      if (!auditSaved) console.error('Supabase failed to persist the admin logout audit log.');
+
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        console.error('Supabase admin logout error:', error);
+        return;
+      }
+      setCurrentOfficer(null);
+      persistCurrentOfficer(null);
+      return;
+    }
+
     if (currentOfficer) {
       const cleanBadge = currentOfficer.badgeNumber;
       
@@ -857,7 +1035,7 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     setCurrentOfficer(null);
-    localStorage.removeItem('lspd_current_officer');
+    persistCurrentOfficer(null);
   };
 
   const addActivityLog = (action: ActivityLog['action'], module: ActivityLog['module'], description: string, details?: string) => {
@@ -865,7 +1043,9 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `LOG-${Math.floor(100000 + Math.random() * 900000)}`,
       timestamp: new Date().toISOString(),
       officerName: currentOfficer ? currentOfficer.name : 'System',
-      officerBadge: currentOfficer ? currentOfficer.badgeNumber : 'SYSTEM',
+      officerBadge: currentOfficer
+        ? currentOfficer.rank === OfficerRank.ADMINISTRATOR ? 'ADMIN' : currentOfficer.badgeNumber
+        : 'SYSTEM',
       action,
       module,
       description,
@@ -1379,6 +1559,7 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         dispatchCalls,
         activityLogs,
         loginOfficer,
+        loginAdmin,
         logoutOfficer,
         addCitizen,
         updateCitizen,

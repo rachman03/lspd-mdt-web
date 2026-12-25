@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MdtProvider, useMdt } from './context/MdtContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { OfficerRank } from './types';
+import { OfficerDivision, OfficerRank } from './types';
 import { Login } from './components/Login';
 import { Dashboard } from './components/Dashboard';
 import { Citizens } from './components/Citizens';
@@ -46,6 +46,10 @@ const AppContent: React.FC = () => {
   }, []);
 
   const isGovernment = currentOfficer?.rank === OfficerRank.GOVERNMENT;
+  const canViewAuditLogs =
+    currentOfficer?.rank === OfficerRank.ADMINISTRATOR ||
+    currentOfficer?.rank === OfficerRank.CHIEF ||
+    currentOfficer?.division === OfficerDivision.INTERNAL_AFFAIRS;
 
   useEffect(() => {
     if (isGovernment) {
@@ -149,6 +153,9 @@ const AppContent: React.FC = () => {
   ];
 
   const navItems = allNavItems.filter(item => {
+    if (item.id === 'activity-logs' && !canViewAuditLogs) {
+      return false;
+    }
     if (isGovernment) {
       return !['cases', 'reports', 'evidence'].includes(item.id);
     }

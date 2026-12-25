@@ -1,8 +1,61 @@
 import React, { useState } from 'react';
 import { useMdt } from '../context/MdtContext';
-import { OfficerRank } from '../types';
-import { ShieldAlert, Search, ListFilter, ClipboardList, Clock, Eye, FileCode, CheckCircle, RefreshCw } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { OfficerDivision, OfficerRank } from '../types';
+import { ShieldAlert, Search, Eye, FileCode, RefreshCw } from 'lucide-react';
+
+const payloadLabels: Record<string, string> = {
+  id: 'ID Data',
+  title: 'Judul',
+  date: 'Tanggal',
+  timestamp: 'Waktu',
+  suspectId: 'ID Terduga',
+  suspectName: 'Nama Terduga',
+  officerName: 'Nama Petugas',
+  officerBadge: 'Lencana Petugas',
+  totalFine: 'Total Denda',
+  totalJailTime: 'Lama Tahanan',
+  description: 'Deskripsi',
+  isProcessed: 'Status Diproses',
+  assistingOfficers: 'Petugas Pendamping',
+  imageUrl: 'Foto / Lampiran',
+};
+
+const getPayloadData = (jsonStr?: string) => {
+  if (!jsonStr) return { entries: [] as [string, unknown][], raw: '' };
+  try {
+    const value: unknown = JSON.parse(jsonStr);
+    const entries: [string, unknown][] =
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? Object.entries(value)
+        : [['detail', value]];
+    return { entries, raw: JSON.stringify(value, null, 2) };
+  } catch {
+    return { entries: [['detail', jsonStr] as [string, unknown]], raw: jsonStr };
+  }
+};
+
+const getPayloadLabel = (key: string) =>
+  payloadLabels[key] ??
+  key.replace(/([A-Z])/g, ' $1').replace(/[_-]/g, ' ').replace(/^./, (letter) => letter.toUpperCase());
+
+const formatPayloadValue = (key: string, value: unknown): string => {
+  if (value === null || value === undefined || value === '') return 'Tidak tersedia';
+  if (typeof value === 'boolean') return value ? 'Ya' : 'Tidak';
+  if (typeof value === 'number') return new Intl.NumberFormat('id-ID').format(value);
+  if (typeof value === 'string') {
+    if (/(date|time|timestamp|At)$/i.test(key)) {
+      const date = new Date(value);
+      if (!Number.isNaN(date.getTime())) return date.toLocaleString('id-ID');
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.length
+      ? value.map((item) => typeof item === 'object' && item !== null ? JSON.stringify(item) : String(item)).join(', ')
+      : 'Tidak ada data';
+  }
+  return JSON.stringify(value, null, 2);
+};
 
 export const ActivityLogView: React.FC = () => {
   const { activityLogs, currentOfficer } = useMdt();
@@ -11,22 +64,26 @@ export const ActivityLogView: React.FC = () => {
   const [selectedModuleFilter, setSelectedModuleFilter] = useState<string>('ALL');
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
 
-  // Authorization check: Only Chief of Police (rank_level 8 / OfficerRank.CHIEF) has access
-  const isChiefOfPolice = currentOfficer?.rank === OfficerRank.CHIEF;
+  const canViewAuditLogs =
+    currentOfficer?.rank === OfficerRank.ADMINISTRATOR ||
+    currentOfficer?.rank === OfficerRank.CHIEF ||
+    currentOfficer?.division === OfficerDivision.INTERNAL_AFFAIRS;
+  const accessLabel = currentOfficer?.rank === OfficerRank.ADMINISTRATOR
+    ? 'ADMINISTRATOR'
+    : currentOfficer?.rank === OfficerRank.CHIEF
+      ? 'CHIEF OF POLICE'
+      : 'INTERNAL AFFAIRS';
 
-  if (!isChiefOfPolice) {
+  if (!canViewAuditLogs) {
     return (
-      <div className="flex flex-col items-center justify-center p-8 text-center bg-[#0b0c10] border border-red-950/40 rounded-lg max-w-2xl mx-auto my-12" id="logs-unauthorized-card">
-        <div className="p-4 bg-red-950/20 border border-red-900/30 rounded-full text-red-500 mb-4 animate-bounce">
-          <ShieldAlert className="w-12 h-12" />
-        </div>
-        <h2 className="text-xl font-bold font-sans tracking-tight text-white mb-2 uppercase">AKSES DITOLAK / LOCKDOWN</h2>
-        <p className="text-xs font-mono text-slate-400 mb-6 leading-relaxed max-w-md">
-          Sesuai dengan regulasi Transparansi Tugas Kepolisian LSPD, Log Aktivitas audit database hanya boleh diakses secara khusus oleh <span className="text-red-400 font-bold">Chief of Police (CoP)</span> untuk menghindari kebocoran data taktis.
+      <div className="max-w-xl rounded border border-slate-800 bg-slate-950 p-5" id="logs-unauthorized-card">
+        <h2 className="mb-2 flex items-center gap-2 font-semibold text-white">
+          <ShieldAlert className="h-4 w-4 text-rose-400" />
+          Akses log audit dibatasi
+        </h2>
+        <p className="text-sm text-slate-400">
+          Hanya Chief of Police, Administrator, dan anggota Internal Affairs yang dapat melihat log aktivitas.
         </p>
-        <div className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded text-[11px] font-mono text-slate-500">
-          Kredensial Anda: <span className="text-slate-300 font-bold">{currentOfficer?.rank ?? 'Kadet'} ({currentOfficer?.name ?? 'Anonim'})</span>
-        </div>
       </div>
     );
   }
@@ -45,7 +102,6 @@ export const ActivityLogView: React.FC = () => {
 
     return matchSearch && matchAction && matchModule;
   });
-
   const getActionColor = (action: string) => {
     switch (action) {
       case 'CREATE':
@@ -77,57 +133,36 @@ export const ActivityLogView: React.FC = () => {
     }
   };
 
-  const formatPayload = (jsonStr?: string) => {
-    if (!jsonStr) return 'Tidak ada data detail tambahan.';
-    try {
-      const obj = JSON.parse(jsonStr);
-      return JSON.stringify(obj, null, 2);
-    } catch (e) {
-      return jsonStr;
-    }
-  };
-
   return (
-    <div className="space-y-6 font-mono text-xs text-slate-300" id="activity-log-dashboard">
-      
-      {/* Header Banner */}
-      <div className="bg-[#0b0c10] border border-[#14161f] p-6 rounded-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <ClipboardList className="w-5 h-5 text-sky-400" />
-            <h1 className="text-lg font-black font-sans text-white uppercase tracking-tight">LOG AKTIVITAS & AUDIT TRANSPARANSI</h1>
-          </div>
-          <p className="text-slate-450 leading-relaxed text-[11px] font-sans">
-            Mencatat seluruh aksi penambahan (CREATE), perubahan (UPDATE), dan penghapusan (DELETE) data database kepolisian secara realtime (retensi otomatis 7 hari / 1 minggu guna efisiensi pangkalan data LSPD).
-          </p>
-        </div>
-        <div className="bg-sky-950/20 border border-sky-900/30 rounded px-3 py-1.5 flex items-center gap-1.5 text-sky-400">
-          <CheckCircle className="w-4 h-4 shrink-0" />
-          <span>AUTENTIKASI CHIEF OF POLICE AKTIF</span>
-        </div>
-      </div>
+    <div className="space-y-4 text-sm text-slate-300" id="activity-log-dashboard">
+      <header>
+        <h1 className="font-semibold text-white">Log Aktivitas</h1>
+        <p className="mt-1 text-xs text-slate-400">
+          Riwayat perubahan data MDT. Akses: {accessLabel}.
+        </p>
+      </header>
 
       {/* Control Panel: Search & Filters */}
-      <div className="bg-[#0b0c10] border border-[#14161f] p-4 rounded-lg grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {/* Search */}
-        <div className="md:col-span-5 relative">
+        <div className="relative">
           <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" />
           <input
             type="text"
             placeholder="Cari deskripsi, nama petugas, atau badge lencana..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-[#050508] border border-[#14161f] rounded pl-9 pr-4 py-2 font-mono text-xs text-white focus:outline-none focus:border-sky-505 placeholder-slate-550"
+            className="w-full rounded border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
           />
         </div>
 
         {/* Action filter */}
-        <div className="md:col-span-3 flex items-center gap-2">
-          <ListFilter className="w-4 h-4 text-slate-500 shrink-0" />
+        <div>
           <select
             value={selectedActionFilter}
             onChange={(e) => setSelectedActionFilter(e.target.value)}
-            className="w-full bg-[#050508] border border-[#14161f] rounded px-3 py-2 text-xs font-mono text-slate-300 focus:outline-none focus:border-sky-505"
+            aria-label="Filter jenis aktivitas"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300 focus:border-sky-500 focus:outline-none"
           >
             <option value="ALL">SEMUA AKSI</option>
             <option value="CREATE">CREATE (TAMBAH)</option>
@@ -139,12 +174,12 @@ export const ActivityLogView: React.FC = () => {
         </div>
 
         {/* Module filter */}
-        <div className="md:col-span-3 flex items-center gap-2">
-          <ListFilter className="w-4 h-4 text-slate-500 shrink-0" />
+        <div>
           <select
             value={selectedModuleFilter}
             onChange={(e) => setSelectedModuleFilter(e.target.value)}
-            className="w-full bg-[#050508] border border-[#14161f] rounded px-3 py-2 text-xs font-mono text-slate-300 focus:outline-none focus:border-sky-505"
+            aria-label="Filter modul"
+            className="w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300 focus:border-sky-500 focus:outline-none"
           >
             <option value="ALL">SEMUA MODUL</option>
             <option value="CITIZENS">WARGA SIPIL</option>
@@ -159,111 +194,98 @@ export const ActivityLogView: React.FC = () => {
         </div>
 
         {/* Reset */}
-        <div className="md:col-span-1 flex justify-end">
+        <div>
           <button
             onClick={() => {
               setSearchQuery('');
               setSelectedActionFilter('ALL');
               setSelectedModuleFilter('ALL');
             }}
-            className="p-2 bg-[#050508] hover:bg-slate-900 border border-[#14161f] rounded text-slate-400 hover:text-white transition-colors cursor-pointer w-full text-center flex items-center justify-center"
-            title="Reset filter"
+            className="flex w-full items-center justify-center gap-2 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300 hover:bg-slate-900"
+            title="Hapus filter"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className="h-3.5 w-3.5" />
+            Hapus filter
           </button>
         </div>
       </div>
 
-      {/* Logs Table / Timeline List */}
-      <div className="bg-[#0b0c10] border border-[#14161f] rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#14161f] bg-[#0d0e15] flex items-center justify-between">
-          <span className="font-sans font-bold text-[11px] uppercase tracking-wide text-white">REKAM JEJAK TRANSAKSI DATABASE ({filteredLogs.length} Entri)</span>
-          <span className="text-[10px] text-slate-500">REALTIME SYNCED TO SECURE_AUDIT_LEDGER</span>
+      <section className="overflow-hidden rounded border border-slate-800" aria-label="Daftar log aktivitas">
+        <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-2 text-xs">
+          <span className="font-medium text-white">Aktivitas ({filteredLogs.length})</span>
+          <span className="text-slate-500">Terbaru di atas</span>
         </div>
 
         {filteredLogs.length === 0 ? (
-          <div className="p-12 text-center text-slate-500">
-            <Clock className="w-8 h-8 mx-auto mb-2 text-slate-600" />
-            <p className="text-[11px]">Tidak ditemukan log audit yang sesuai dengan filter pencarian.</p>
+          <div className="p-5 text-center text-xs text-slate-500">
+            Tidak ada aktivitas yang cocok dengan filter.
           </div>
         ) : (
-          <div className="divide-y divide-[#14161f]">
+          <div className="divide-y divide-slate-800">
             {filteredLogs.map((log) => {
               const isExpanded = expandedLogId === log.id;
+              const payload = getPayloadData(log.details);
               return (
-                <div key={log.id} className="p-4 hover:bg-slate-950/40 transition-colors">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    
-                    {/* Log Left Header: Action indicator + Module */}
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className={`px-2 py-0.5 border text-[9.5px] font-extrabold rounded font-mono ${getActionColor(log.action)}`}>
+                <article key={log.id} className="space-y-2 p-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${getActionColor(log.action)}`}>
                         {log.action}
                       </span>
-                      <span className="text-[10.5px] text-slate-400 font-bold">
-                        {getModuleLabel(log.module)}
-                      </span>
+                      <span className="text-xs text-slate-400">{getModuleLabel(log.module)}</span>
                     </div>
-
-                    {/* Log Center description */}
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[11.5px] text-white leading-relaxed font-sans font-medium">
-                        {log.description}
-                      </p>
-                    </div>
-
-                    {/* Log Right Side: Metadata (Officer badge + Timestamp) */}
-                    <div className="flex items-center gap-3 shrink-0 text-slate-500 text-[10.5px]">
-                      <span>
-                        OFC: <span className="text-slate-300 font-bold">LSPD-{log.officerBadge}</span>
-                      </span>
-                      <span>•</span>
-                      <span>
-                        {new Date(log.timestamp).toLocaleDateString('id-ID')} {new Date(log.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
+                      <span>Petugas: LSPD-{log.officerBadge}</span>
+                      <span>{new Date(log.timestamp).toLocaleString('id-ID')}</span>
                       <button
                         onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
-                        className={`p-1.5 border border-slate-800 hover:border-slate-700 bg-slate-950 rounded hover:text-white cursor-pointer ${isExpanded ? 'text-sky-400' : 'text-slate-400'}`}
-                        title="Lihat Detail JSON Payload"
+                        aria-expanded={isExpanded}
+                        className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-slate-300 hover:bg-slate-900"
                       >
-                        <Eye className="w-3.5 h-3.5" />
+                        <Eye className="h-3.5 w-3.5" />
+                        {isExpanded ? 'Tutup detail' : 'Lihat detail'}
                       </button>
                     </div>
-
                   </div>
 
-                  {/* Expandable detailed JSON Payload block */}
-                  <AnimatePresence>
-                    {isExpanded && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: 'auto' }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.25 }}
-                        className="overflow-hidden mt-3"
-                      >
-                        <div className="bg-[#050508] border border-[#14161f] rounded p-3 text-[10.5px] leading-relaxed">
-                          <div className="flex items-center justify-between text-[10px] text-slate-500 pb-2 mb-2 border-b border-slate-900">
-                            <span className="flex items-center gap-1">
-                              <FileCode className="w-3.5 h-3.5 text-sky-400" />
-                              <span>AUDIT DATA PAYLOAD LOG ID: {log.id}</span>
-                            </span>
-                            <span>FORMAT: APPLICATION_JSON</span>
-                          </div>
-                          <pre className="text-emerald-500 overflow-x-auto whitespace-pre-wrap max-h-60 scrollbar-thin">
-                            <code>{formatPayload(log.details)}</code>
-                          </pre>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                  <p className="text-sm text-white">{log.description}</p>
 
-                </div>
+                  {isExpanded && (
+                    <div className="space-y-3 border-t border-slate-800 pt-3">
+                      <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                        <FileCode className="h-4 w-4" />
+                        Detail aktivitas
+                      </div>
+                      {payload.entries.length ? (
+                        <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {payload.entries.map(([key, value]) => (
+                            <div key={key} className="min-w-0 rounded border border-slate-800 bg-slate-950 p-2">
+                              <dt className="mb-1 text-xs text-slate-500">{getPayloadLabel(key)}</dt>
+                              <dd className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words text-xs text-slate-200">
+                                {formatPayloadValue(key, value)}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      ) : (
+                        <p className="text-xs text-slate-500">Tidak ada detail tambahan.</p>
+                      )}
+                      {payload.raw && (
+                        <details>
+                          <summary className="cursor-pointer text-xs text-sky-400">Lihat data mentah</summary>
+                          <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-slate-800 bg-slate-950 p-2 text-xs text-slate-300">
+                            <code>{payload.raw}</code>
+                          </pre>
+                        </details>
+                      )}
+                    </div>
+                  )}
+                </article>
               );
             })}
           </div>
         )}
-      </div>
-
+      </section>
     </div>
   );
 };
