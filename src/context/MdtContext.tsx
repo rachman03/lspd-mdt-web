@@ -470,7 +470,10 @@ export const MdtProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         const dbPenal = await supabaseService.fetchPenalCodes();
         if (dbPenal !== null) {
-          setPenalCodes(dbPenal);
+          setPenalCodes(dbPenal.map((charge) => ({
+            ...charge,
+            courtRequired: charge.courtRequired || penalCodes.find((localCharge) => localCharge.code === charge.code)?.courtRequired || false,
+          })));
         }
 
         const dbEvidences = await supabaseService.fetchEvidences();

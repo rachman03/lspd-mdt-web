@@ -1,12 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useMdt } from '../context/MdtContext';
-import { Charge, OfficerRank } from '../types';
+import { Charge, Citizen, EvidenceImage, OfficerRank } from '../types';
 import { FilePlus, ShieldAlert, Users, Layers, DollarSign, Calendar, Scale, Clock, Check, RefreshCw, X, Camera, Image as ImageIcon, Trash2, Plus, Tag, Shield, BookOpen, Info, ChevronDown, ChevronUp, FileText, Landmark, Car, AlertTriangle, Link, Printer, AlertCircle, ArrowRight, Download, FileDown, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import lspdLogo from '../assets/images/lspd_logo_1781980741624.jpg';
 import { copyToClipboard } from '../lib/clipboard';
 import { generatePdfFromElement, triggerBrowserPrint } from '../lib/pdfGenerator';
+import {
+  encodeReportHtml,
+  reportDescriptionToEditorHtml,
+  reportHtmlToText,
+  sanitizeReportHtml,
+} from '../lib/reportDescription';
 
 interface ReportsProps {
   setActiveTab: (tab: string) => void;
@@ -14,15 +20,67 @@ interface ReportsProps {
   setEditingReportId: (id: string | null) => void;
 }
 
+interface ReportDraft {
+  version: 1;
+  title: string;
+  selectedSuspects: Citizen[];
+  selectedCharges: Charge[];
+  description: string;
+  reportStatus: 'Penyelidikan' | 'DPO' | 'Selesai';
+  reportType: 'LSPD' | 'Citizen';
+  reporterName: string;
+  selectedReporterCitizen: Citizen | null;
+  reporterInputMode: 'search' | 'manual';
+  isUnknownSuspect: boolean;
+  incidentLocation: string;
+  customTags: string[];
+  newTagInput: string;
+  selectedOfficersList: string[];
+  manualOfficerInput: string;
+  imageUrl: string;
+  evidenceImages: EvidenceImage[];
+  newImgUrl: string;
+  newImgCaption: string;
+  newImgType: EvidenceImage['type'];
+}
+
+const readReportDraft = (key: string): ReportDraft | null => {
+  try {
+    const saved = localStorage.getItem(key);
+    if (!saved) return null;
+    const draft = JSON.parse(saved);
+    if (
+      draft?.version !== 1 ||
+      typeof draft.title !== 'string' ||
+      typeof draft.description !== 'string' ||
+      !Array.isArray(draft.selectedSuspects) ||
+      !Array.isArray(draft.selectedCharges)
+    ) {
+      console.warn('Draf laporan tersimpan memiliki format yang tidak valid.');
+      return null;
+    }
+    return draft as ReportDraft;
+  } catch (error) {
+    console.warn('Gagal membaca draf laporan tersimpan:', error);
+    return null;
+  }
+};
+
 export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId, setEditingReportId }) => {
   const { citizens, submitReport, updateReport, reports, currentOfficer, penalCodes, registeredOfficers, getNextReportId } = useMdt();
   const nextCaseId = getNextReportId ? getNextReportId() : 'REP-01';
   const activeReportId = editingReportId || nextCaseId;
+  const draftStorageKey = `lspd_report_draft_${currentOfficer?.badgeNumber || 'unknown'}_${editingReportId || 'new'}`;
+  const [initialDraft] = useState(() => readReportDraft(draftStorageKey));
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [draftSaveError, setDraftSaveError] = useState(false);
+  const hasHydratedDraftRef = useRef(false);
 
-  const [title, setTitle] = useState('');
-  const [selectedSuspects, setSelectedSuspects] = useState<typeof citizens>([]);
-  const [selectedCharges, setSelectedCharges] = useState<Charge[]>([]);
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState(initialDraft?.title || '');
+  const [selectedSuspects, setSelectedSuspects] = useState<typeof citizens>(initialDraft?.selectedSuspects || []);
+  const [selectedCharges, setSelectedCharges] = useState<Charge[]>(initialDraft?.selectedCharges || []);
+  const [description, setDescription] = useState(initialDraft?.description || '');
+  const reportEditorRef = useRef<HTMLDivElement>(null);
   const [searchCitizenQuery, setSearchCitizenQuery] = useState('');
   const [penalSearchQuery, setPenalSearchQuery] = useState('');
   const [successMessage, setSuccessMessage] = useState(false);
@@ -54,29 +112,58 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
   };
 
   // New fields for Case Investigation & Citizen reports
-  const [reportStatus, setReportStatus] = useState<'Penyelidikan' | 'DPO' | 'Selesai'>('Selesai');
-  const [reportType, setReportType] = useState<'LSPD' | 'Citizen'>('LSPD');
-  const [reporterName, setReporterName] = useState('');
+  const [reportStatus, setReportStatus] = useState<'Penyelidikan' | 'DPO' | 'Selesai'>(initialDraft?.reportStatus || 'Selesai');
+  const [reportType, setReportType] = useState<'LSPD' | 'Citizen'>(initialDraft?.reportType || 'LSPD');
+  const [reporterName, setReporterName] = useState(initialDraft?.reporterName || '');
   const [searchReporterQuery, setSearchReporterQuery] = useState('');
-  const [selectedReporterCitizen, setSelectedReporterCitizen] = useState<any>(null);
-  const [reporterInputMode, setReporterInputMode] = useState<'search' | 'manual'>('search');
-  const [isUnknownSuspect, setIsUnknownSuspect] = useState(false);
-  const [incidentLocation, setIncidentLocation] = useState('Innocence Blvd.');
-  const [customTags, setCustomTags] = useState<string[]>(['Traffic Stop']);
-  const [newTagInput, setNewTagInput] = useState('');
+  const [selectedReporterCitizen, setSelectedReporterCitizen] = useState<Citizen | null>(initialDraft?.selectedReporterCitizen || null);
+  const [reporterInputMode, setReporterInputMode] = useState<'search' | 'manual'>(initialDraft?.reporterInputMode || 'search');
+  const [isUnknownSuspect, setIsUnknownSuspect] = useState(initialDraft?.isUnknownSuspect || false);
+  const [incidentLocation, setIncidentLocation] = useState(initialDraft?.incidentLocation || 'Innocence Blvd.');
+  const [customTags, setCustomTags] = useState<string[]>(initialDraft?.customTags || ['Traffic Stop']);
+  const [newTagInput, setNewTagInput] = useState(initialDraft?.newTagInput || '');
   
   // Custom states for Assisting Officers matching roster
-  const [selectedOfficersList, setSelectedOfficersList] = useState<string[]>([]);
-  const [manualOfficerInput, setManualOfficerInput] = useState('');
+  const [selectedOfficersList, setSelectedOfficersList] = useState<string[]>(initialDraft?.selectedOfficersList || []);
+  const [manualOfficerInput, setManualOfficerInput] = useState(initialDraft?.manualOfficerInput || '');
   const [officerSearchQuery, setOfficerSearchQuery] = useState('');
   
-  const [imageUrl, setImageUrl] = useState('');
+  const [imageUrl, setImageUrl] = useState(initialDraft?.imageUrl || '');
 
   // Multiple Evidence/Mugshot images
-  const [evidenceImages, setEvidenceImages] = useState<{ id: string; url: string; caption: string; type: 'mugshot' | 'evidence' | 'other' }[]>([]);
-  const [newImgUrl, setNewImgUrl] = useState('');
-  const [newImgCaption, setNewImgCaption] = useState('');
-  const [newImgType, setNewImgType] = useState<'mugshot' | 'evidence' | 'other'>('evidence');
+  const [evidenceImages, setEvidenceImages] = useState<EvidenceImage[]>(initialDraft?.evidenceImages || []);
+  const [newImgUrl, setNewImgUrl] = useState(initialDraft?.newImgUrl || '');
+  const [newImgCaption, setNewImgCaption] = useState(initialDraft?.newImgCaption || '');
+  const [newImgType, setNewImgType] = useState<EvidenceImage['type']>(initialDraft?.newImgType || 'evidence');
+
+  const resetReportForm = () => {
+    setTitle('');
+    setSelectedSuspects([]);
+    setSelectedCharges([]);
+    setDescription('');
+    if (reportEditorRef.current) reportEditorRef.current.innerHTML = '';
+    setSearchCitizenQuery('');
+    setSelectedOfficersList([]);
+    setManualOfficerInput('');
+    setOfficerSearchQuery('');
+    setPenalSearchQuery('');
+    setImageUrl('');
+    setEvidenceImages([]);
+    setReportStatus('Selesai');
+    setReportType('LSPD');
+    setReporterName('');
+    setSelectedReporterCitizen(null);
+    setSearchReporterQuery('');
+    setReporterInputMode('search');
+    setIsUnknownSuspect(false);
+    setIncidentLocation('Innocence Blvd.');
+    setCustomTags(['Traffic Stop']);
+    setNewTagInput('');
+    setNewImgUrl('');
+    setNewImgCaption('');
+    setNewImgType('evidence');
+    setEditingReportId(null);
+  };
 
   // Accordion Expand/Collapse States (Immersive right-side list matching the screenshot)
   const [sectionsOpen, setSectionsOpen] = useState<{ [key: string]: boolean }>({
@@ -99,11 +186,29 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
 
   // Automatically load report data if in edit mode
   useEffect(() => {
+    if (hasHydratedDraftRef.current) return;
+    if (initialDraft) {
+      const editorHtml = sanitizeReportHtml(initialDraft.description);
+      setDescription(editorHtml);
+      if (reportEditorRef.current) reportEditorRef.current.innerHTML = editorHtml;
+      hasHydratedDraftRef.current = true;
+      setDraftLoaded(true);
+      return;
+    }
+
+    if (!editingReportId) {
+      hasHydratedDraftRef.current = true;
+      setDraftLoaded(true);
+      return;
+    }
+
     if (editingReportId) {
       const repToEdit = reports.find((r) => r.id === editingReportId);
       if (repToEdit) {
         setTitle(repToEdit.title);
-        setDescription(repToEdit.description || '');
+        const editorHtml = reportDescriptionToEditorHtml(repToEdit.description || '');
+        setDescription(editorHtml);
+        if (reportEditorRef.current) reportEditorRef.current.innerHTML = editorHtml;
         
         // Parse assisting officers list
         if (repToEdit.assistingOfficers) {
@@ -171,9 +276,92 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
           setSelectedReporterCitizen(null);
           setReporterInputMode('search');
         }
+        hasHydratedDraftRef.current = true;
+        setDraftLoaded(true);
       }
     }
-  }, [editingReportId, reports, citizens]);
+  }, [editingReportId, reports, citizens, initialDraft]);
+
+  useEffect(() => {
+    if (!draftLoaded) return;
+
+    const hasDraftContent = Boolean(
+      title.trim() ||
+      reportHtmlToText(description).trim() ||
+      selectedSuspects.length ||
+      selectedCharges.length ||
+      reportStatus !== 'Selesai' ||
+      reportType !== 'LSPD' ||
+      reporterName.trim() ||
+      selectedOfficersList.length ||
+      manualOfficerInput.trim() ||
+      isUnknownSuspect ||
+      incidentLocation !== 'Innocence Blvd.' ||
+      customTags.length !== 1 ||
+      customTags[0] !== 'Traffic Stop' ||
+      newTagInput.trim() ||
+      imageUrl.trim() ||
+      evidenceImages.length ||
+      newImgUrl.trim() ||
+      newImgCaption.trim()
+    );
+    if (!hasDraftContent) return;
+
+    const draft: ReportDraft = {
+      version: 1,
+      title,
+      selectedSuspects,
+      selectedCharges,
+      description,
+      reportStatus,
+      reportType,
+      reporterName,
+      selectedReporterCitizen,
+      reporterInputMode,
+      isUnknownSuspect,
+      incidentLocation,
+      customTags,
+      newTagInput,
+      selectedOfficersList,
+      manualOfficerInput,
+      imageUrl,
+      evidenceImages,
+      newImgUrl,
+      newImgCaption,
+      newImgType,
+    };
+
+    try {
+      localStorage.setItem(draftStorageKey, JSON.stringify(draft));
+      setDraftSaveError(false);
+    } catch (error) {
+      console.error('Gagal menyimpan draf laporan ke perangkat:', error);
+      setDraftSaveError(true);
+    }
+  }, [
+    draftLoaded,
+    draftStorageKey,
+    title,
+    selectedSuspects,
+    selectedCharges,
+    description,
+    reportStatus,
+    reportType,
+    reporterName,
+    selectedReporterCitizen,
+    reporterInputMode,
+    isUnknownSuspect,
+    incidentLocation,
+    customTags,
+    newTagInput,
+    selectedOfficersList,
+    manualOfficerInput,
+    imageUrl,
+    evidenceImages,
+    newImgUrl,
+    newImgCaption,
+    newImgType,
+  ]);
 
   // Filter suspects search list
   const filteredCitizens = citizens.filter((c) => {
@@ -225,7 +413,7 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
   const isChargesEmpty = isChargesRequired && selectedCharges.length === 0;
   const isReporterNameEmpty = reportType === 'Citizen' && !reporterName.trim();
   const canSubmit = title.trim() !== '' && 
-                    description.trim() !== '' && 
+                    reportHtmlToText(description).trim() !== '' &&
                     !isSuspectEmpty && 
                     !isChargesEmpty && 
                     !isReporterNameEmpty;
@@ -241,13 +429,14 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const plainDescription = reportHtmlToText(description);
     
     if (!title.trim()) {
       alert('Mohon isi Judul Laporan.');
       return;
     }
 
-    if (!description.trim()) {
+    if (!plainDescription) {
       alert('Mohon isi Keterangan / Deskripsi kejadian.');
       return;
     }
@@ -285,7 +474,7 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
         charges: selectedCharges,
         totalFine,
         totalJailTime,
-        description,
+        description: encodeReportHtml(description),
         assistingOfficers: finalAssisting,
         imageUrl: computedImageUrl.trim() || undefined,
         evidenceImages: evidenceImages,
@@ -305,7 +494,7 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
         charges: selectedCharges,
         totalFine,
         totalJailTime,
-        description,
+        description: encodeReportHtml(description),
         assistingOfficers: finalAssisting,
         imageUrl: computedImageUrl.trim() || undefined,
         evidenceImages: evidenceImages,
@@ -315,27 +504,16 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
       });
     }
 
+    try {
+      localStorage.removeItem(draftStorageKey);
+      setDraftSaveError(false);
+    } catch (error) {
+      console.error('Gagal menghapus draf laporan yang sudah disimpan:', error);
+      setDraftSaveError(true);
+    }
+
     setSuccessMessage(true);
-    // Clear form inputs immediately so user knows it succeeded
-    setTitle('');
-    setSelectedSuspects([]);
-    setSelectedCharges([]);
-    setDescription('');
-    setSearchCitizenQuery('');
-    setSelectedOfficersList([]);
-    setManualOfficerInput('');
-    setOfficerSearchQuery('');
-    setPenalSearchQuery('');
-    setImageUrl('');
-    setEvidenceImages([]);
-    setEditingReportId(null);
-    setReportStatus('Selesai');
-    setReportType('LSPD');
-    setReporterName('');
-    setSelectedReporterCitizen(null);
-    setSearchReporterQuery('');
-    setReporterInputMode('search');
-    setIsUnknownSuspect(false);
+    resetReportForm();
 
     // Smoothly redirect to dashboard so the officer sees it in real-time
     const timer = setTimeout(() => {
@@ -353,6 +531,34 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
 
   const removeCustomTag = (tagText: string) => {
     setCustomTags(customTags.filter(t => t !== tagText));
+  };
+
+  const applyEditorCommand = (command: string, value?: string) => {
+    if (!reportEditorRef.current) return;
+    reportEditorRef.current.focus();
+    document.execCommand(command, false, value);
+    setDescription(sanitizeReportHtml(reportEditorRef.current.innerHTML));
+  };
+
+  const setEditorText = (text: string) => {
+    if (!reportEditorRef.current) return;
+    reportEditorRef.current.innerText = text;
+    setDescription(sanitizeReportHtml(reportEditorRef.current.innerHTML));
+  };
+
+  const handleEditorInput = () => {
+    setDescription(sanitizeReportHtml(reportEditorRef.current?.innerHTML || ''));
+  };
+
+  const handleEditorPaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    document.execCommand('insertText', false, event.clipboardData.getData('text/plain'));
+    handleEditorInput();
+  };
+
+  const handleInsertLink = () => {
+    const url = window.prompt('Masukkan URL tautan:');
+    if (url?.trim()) applyEditorCommand('createLink', url.trim());
   };
 
   const isCadet = currentOfficer?.rank === OfficerRank.CADET;
@@ -416,14 +622,35 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
               <button type="button" className="p-1.5 hover:bg-[#1f2231] rounded text-slate-400 hover:text-slate-200 cursor-pointer transition-colors" title="Secure Lock">
                 <Shield className="w-3.5 h-3.5" />
               </button>
-              <button type="button" className="p-1.5 hover:bg-[#1f2231] rounded text-rose-500/80 hover:text-rose-400 cursor-pointer transition-colors" title="Delete Incident">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!window.confirm('Hapus seluruh isi draf laporan ini? Laporan yang sudah tersimpan tidak akan terhapus.')) return;
+                  try {
+                    localStorage.removeItem(draftStorageKey);
+                    setDraftSaveError(false);
+                    resetReportForm();
+                    setSuccessMessage(false);
+                    setActiveTab('dashboard');
+                  } catch (error) {
+                    console.error('Gagal menghapus draf laporan:', error);
+                    setDraftSaveError(true);
+                  }
+                }}
+                className="p-1.5 hover:bg-[#1f2231] rounded text-rose-500/80 hover:text-rose-400 cursor-pointer transition-colors"
+                title="Hapus Draf Laporan"
+                aria-label="Hapus Draf Laporan"
+              >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="px-1 text-slate-500 font-mono text-[11px] flex justify-between items-center">
+          <div className="px-1 text-slate-500 font-mono text-[11px] flex justify-between items-center gap-2">
             <span>{currentOfficer?.rank} {currentOfficer?.name} - {editingReportId ? 'Last Modified' : 'Report Draft'}</span>
+            <span className={draftSaveError ? 'text-rose-400' : 'text-emerald-500'}>
+              {draftSaveError ? 'DRAF GAGAL DISIMPAN' : 'DRAF TERSIMPAN OTOMATIS'}
+            </span>
             <span className="text-sky-400 font-extrabold uppercase">POLICE MDT PROTOCOL</span>
           </div>
 
@@ -513,41 +740,56 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
             </div>
           </div>
 
-          {/* FAKE INTERACTIVE RICH TEXT FORMATTING TOOLBAR MATCHING THE SCREENSHOT */}
+          {/* Rich text formatting toolbar */}
           <div className="bg-[#12131a] border border-[#1d202d] rounded-md px-3 py-2 flex flex-wrap items-center gap-1 text-slate-300 select-none">
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs font-serif font-black" title="Bold">B</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs italic font-serif" title="Italic">I</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs underline decoration-2" title="Underline">U</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs line-through" title="Strikethrough">S</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('bold')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs font-serif font-black" title="Tebal">B</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('italic')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs italic font-serif" title="Miring">I</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('underline')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs underline decoration-2" title="Garis bawah">U</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('strikeThrough')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs line-through" title="Coret">S</button>
             
             <div className="w-[1.5px] h-5 bg-slate-800 mx-1"></div>
             
-            <button type="button" className="px-2 py-0.5 rounded hover:bg-slate-800 text-[10px] font-mono font-bold" title="Font Style">Tx</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Link / URL">🔗</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Code Block">&lt;/&gt;</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('removeFormat')} className="px-2 py-0.5 rounded hover:bg-slate-800 text-[10px] font-mono font-bold" title="Hapus format">Tx</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={handleInsertLink} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Sisipkan tautan">🔗</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('formatBlock', 'PRE')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Blok kode">&lt;/&gt;</button>
             
             <div className="w-[1.5px] h-5 bg-slate-800 mx-1"></div>
             
-            <button type="button" className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Heading 1">H1</button>
-            <button type="button" className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Heading 2">H2</button>
-            <button type="button" className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Heading 3">H3</button>
-            <button type="button" className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Heading 4">H4</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('formatBlock', 'H1')} className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Judul 1">H1</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('formatBlock', 'H2')} className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Judul 2">H2</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('formatBlock', 'H3')} className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Judul 3">H3</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('formatBlock', 'H4')} className="px-1.5 h-7 rounded hover:bg-slate-800 text-[10px] font-mono font-extrabold" title="Judul 4">H4</button>
             
             <div className="w-[1.5px] h-5 bg-slate-800 mx-1"></div>
             
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Bullet List">☰</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Align Left">⫷</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Align Center">⫸⫷</button>
-            <button type="button" className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Align Right">⫸</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('insertUnorderedList')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Daftar berpoin">☰</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('justifyLeft')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Rata kiri">⫷</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('justifyCenter')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Rata tengah">⫸⫷</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('justifyRight')} className="w-7 h-7 flex items-center justify-center rounded hover:bg-slate-800 text-xs" title="Rata kanan">⫸</button>
             
             <div className="w-[1.5px] h-5 bg-slate-800 mx-1"></div>
+
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('fontSize', '3')} className="w-7 h-7 rounded hover:bg-slate-800 text-xs font-bold" title="Perkecil tulisan">A−</button>
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyEditorCommand('fontSize', '5')} className="w-7 h-7 rounded hover:bg-slate-800 text-sm font-bold" title="Perbesar tulisan">A+</button>
             
-            {/* Color circles */}
             <div className="flex items-center space-x-1 pl-1">
-              <span className="w-4 h-4 rounded-full bg-white border border-slate-950 cursor-pointer shadow" title="White text"></span>
-              <span className="w-4 h-4 rounded-full bg-[#fa8072] border border-slate-950 cursor-pointer shadow" title="Red Salmon text"></span>
-              <span className="w-4 h-4 rounded-full bg-sky-400 border border-slate-950 cursor-pointer shadow" title="Sky Blue text"></span>
-              <span className="w-4 h-4 rounded-full bg-emerald-400 border border-slate-950 cursor-pointer shadow" title="Emerald Green text"></span>
+              {[
+                { color: '#ffffff', label: 'Putih' },
+                { color: '#fa8072', label: 'Merah' },
+                { color: '#38bdf8', label: 'Biru' },
+                { color: '#34d399', label: 'Hijau' },
+              ].map(({ color, label }) => (
+                <button
+                  key={color}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyEditorCommand('foreColor', color)}
+                  className="w-4 h-4 rounded-full border border-slate-950 shadow cursor-pointer"
+                  style={{ backgroundColor: color }}
+                  title={`Warna teks ${label}`}
+                  aria-label={`Warna teks ${label}`}
+                />
+              ))}
             </div>
           </div>
 
@@ -632,7 +874,7 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
                       `- Kronologis Penangkapan / Tindakan Polisi: \n` +
                       `- Barang Bukti yang Diamankan: `;
                     
-                    setDescription(templateStr);
+                    setEditorText(templateStr);
                   }}
                   className="bg-sky-955 hover:bg-sky-900 border border-sky-900 text-sky-400 px-2.5 py-1 rounded text-[9.5px] font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1 shrink-0"
                 >
@@ -640,13 +882,18 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
                 </button>
               </div>
 
-              <textarea
+              <div
                 id="report-narrative-textarea"
-                placeholder="Tulis keterangan kronologis, interogasi, barang bukti disita, plat kendaraan, secara mendalam..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full bg-transparent border-0 focus:ring-0 focus:outline-none text-slate-300 placeholder-slate-700 min-h-[350px] resize-none font-sans leading-relaxed text-sm"
-                required
+                ref={reportEditorRef}
+                contentEditable
+                suppressContentEditableWarning
+                role="textbox"
+                aria-multiline="true"
+                aria-label="Kronologis kejadian"
+                onInput={handleEditorInput}
+                onPaste={handleEditorPaste}
+                className="w-full bg-transparent border-0 focus:ring-0 focus:outline-none text-slate-300 empty:before:content-[attr(data-placeholder)] empty:before:text-slate-700 min-h-[350px] font-sans leading-relaxed text-sm whitespace-pre-wrap"
+                data-placeholder="Tulis keterangan kronologis, interogasi, barang bukti disita, plat kendaraan, secara mendalam..."
               />
             </div>
 
@@ -1130,6 +1377,7 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
                         title="Klik hapus"
                       >
                         <span>{ch.title}</span>
+                        {ch.courtRequired && <span className="text-[8px] font-black uppercase">Sidang</span>}
                         <span className="text-[8px] opacity-75">×</span>
                       </span>
                     ))}
@@ -1174,7 +1422,10 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
                                   />
                                   <div className="leading-tight flex-1">
                                     <div className="flex justify-between font-mono text-[10px]">
-                                      <span>{code.title}</span>
+                                      <span className="flex items-center gap-1">
+                                        {code.title}
+                                        {code.courtRequired && <span className="text-[8px] text-amber-400 font-black uppercase">Sidang</span>}
+                                      </span>
                                       <span className="text-[8.5px] opacity-60 font-bold">[{code.code}]</span>
                                     </div>
                                     <p className="text-[9px] text-slate-500 leading-normal mt-0.5 font-sans">{code.description}</p>
@@ -1430,9 +1681,10 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
             <h3 className="font-bold text-[10px] border-b border-black pb-1 mb-2 uppercase tracking-wide text-black font-mono">
               KRONOLOGIS / DESKRIPSI KEJADIAN:
             </h3>
-            <div className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black">
-              {description || 'Belum ada uraian kronologis narasi kejadian yang diinputkan.'}
-            </div>
+            <div
+              className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black"
+              dangerouslySetInnerHTML={{ __html: description.trim() ? sanitizeReportHtml(description) : 'Belum ada uraian kronologis narasi kejadian yang diinputkan.' }}
+            />
           </div>
 
           {/* Daftar Dakwaan / Tuntutan Hukum */}
@@ -1455,7 +1707,10 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
                     <tr key={idx} className="border-b border-black text-black">
                       <td className="border border-black p-2 text-center text-black font-mono">{idx + 1}</td>
                       <td className="border border-black p-2 text-left text-black">
-                        <div className="font-bold text-black font-mono">{chg.title} ({chg.code})</div>
+                        <div className="font-bold text-black font-mono">
+                          {chg.title} ({chg.code})
+                          {chg.courtRequired && <span className="ml-2 text-[8px] uppercase">Dibawa ke sidang</span>}
+                        </div>
                         <div className="text-[8.5px] text-gray-700 italic font-sans">{chg.description}</div>
                       </td>
                       <td className="border border-black p-2 text-center font-bold text-black font-mono">${chg.fine.toLocaleString()}</td>
@@ -1579,7 +1834,7 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
               <button
                 type="button"
                 onClick={async () => {
-                  const text = `=== LOS SANTOS POLICE DEPARTMENT ===\nSISTEM INTEGRASI REKOR KEPOLISIAN - MOBILE DATA TERMINAL\n\nBERITA ACARA PEMERIKSAAN KASUS & LAPORAN INSIDEN\nID Dokumen: ${activeReportId}\nJudul Kasus: ${title || 'Tanpa Judul'}\nTanggal: ${new Date().toLocaleString('id-ID')}\nTipe Berkas: ${reportType === 'Citizen' ? 'Laporan Warga / Saksi' : 'Internal LSPD (10-15)'}\nLokasi: ${incidentLocation}\nStatus: ${reportStatus}\n\nMETADATA PIHAK TERKAIT\nTersangka: ${isUnknownSuspect || selectedSuspects.length === 0 ? 'LIDIK' : selectedSuspects.map(s => `${s.firstName} ${s.lastName}`).join(', ')}\nPenyidik: ${currentOfficer?.rank} ${currentOfficer?.name} (LSPD-${currentOfficer?.badgeNumber})\nPetugas Pendamping: ${selectedOfficersList.join(', ') || '-'}\nPelapor: ${reporterName || (reportType === 'Citizen' ? 'Warga' : 'LSPD')}\n\nKRONOLOGIS / DESKRIPSI KEJADIAN\n${description || 'Tidak ada uraian narasi tertulis.'}\n\nDAFTAR TUNTUTAN & SANKSI KUHP\n${selectedCharges.length > 0 ? selectedCharges.map((chg, idx) => `${idx + 1}. ${chg.title} (${chg.code}) - Denda: $${chg.fine} - Kurungan: ${chg.jailTime} Menit`).join('\n') : 'Tidak ada pasal terlampir'}\n\nTOTAL DENDA: $${totalFine.toLocaleString()}\nTOTAL KURUNGAN: ${totalJailTime} Bulan/Menit\n\nPETUGAS PELAPOR: ${currentOfficer?.rank} ${currentOfficer?.name} (LSPD-${currentOfficer?.badgeNumber})\n===================================`;
+                  const text = `=== LOS SANTOS POLICE DEPARTMENT ===\nSISTEM INTEGRASI REKOR KEPOLISIAN - MOBILE DATA TERMINAL\n\nBERITA ACARA PEMERIKSAAN KASUS & LAPORAN INSIDEN\nID Dokumen: ${activeReportId}\nJudul Kasus: ${title || 'Tanpa Judul'}\nTanggal: ${new Date().toLocaleString('id-ID')}\nTipe Berkas: ${reportType === 'Citizen' ? 'Laporan Warga / Saksi' : 'Internal LSPD (10-15)'}\nLokasi: ${incidentLocation}\nStatus: ${reportStatus}\n\nMETADATA PIHAK TERKAIT\nTersangka: ${isUnknownSuspect || selectedSuspects.length === 0 ? 'LIDIK' : selectedSuspects.map(s => `${s.firstName} ${s.lastName}`).join(', ')}\nPenyidik: ${currentOfficer?.rank} ${currentOfficer?.name} (LSPD-${currentOfficer?.badgeNumber})\nPetugas Pendamping: ${selectedOfficersList.join(', ') || '-'}\nPelapor: ${reporterName || (reportType === 'Citizen' ? 'Warga' : 'LSPD')}\n\nKRONOLOGIS / DESKRIPSI KEJADIAN\n                  ${reportHtmlToText(description) || 'Tidak ada uraian narasi tertulis.'}\n\nDAFTAR TUNTUTAN & SANKSI KUHP\n                  ${selectedCharges.length > 0 ? selectedCharges.map((chg, idx) => `${idx + 1}. ${chg.title} (${chg.code})${chg.courtRequired ? ' - Dibawa ke sidang' : ''} - Denda: $${chg.fine} - Kurungan: ${chg.jailTime} Menit`).join('\n') : 'Tidak ada pasal terlampir'}\n\nTOTAL DENDA: $${totalFine.toLocaleString()}\nTOTAL KURUNGAN: ${totalJailTime} Bulan/Menit\n\nPETUGAS PELAPOR: ${currentOfficer?.rank} ${currentOfficer?.name} (LSPD-${currentOfficer?.badgeNumber})\n===================================`;
                   const copied = await copyToClipboard(text);
                   if (copied) {
                     setCopiedSuccess(true);
@@ -1725,9 +1980,10 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
               <h3 className="font-bold text-[10px] border-b border-black pb-1 mb-2 uppercase tracking-wide text-black font-mono">
                 KRONOLOGIS / DESKRIPSI KEJADIAN:
               </h3>
-              <div className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black">
-                {description || 'Belum ada uraian kronologis narasi kejadian yang diinputkan.'}
-              </div>
+              <div
+                className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black"
+                dangerouslySetInnerHTML={{ __html: description.trim() ? sanitizeReportHtml(description) : 'Belum ada uraian kronologis narasi kejadian yang diinputkan.' }}
+              />
             </div>
 
             {/* Daftar Dakwaan / Tuntutan Hukum */}
@@ -1750,7 +2006,10 @@ export const Reports: React.FC<ReportsProps> = ({ setActiveTab, editingReportId,
                       <tr key={idx} className="border-b border-black text-black">
                         <td className="border border-black p-2 text-center text-black font-mono">{idx + 1}</td>
                         <td className="border border-black p-2 text-left text-black">
-                          <div className="font-bold text-black font-mono">{chg.title} ({chg.code})</div>
+                          <div className="font-bold text-black font-mono">
+                            {chg.title} ({chg.code})
+                            {chg.courtRequired && <span className="ml-2 text-[8px] uppercase">Dibawa ke sidang</span>}
+                          </div>
                           <div className="text-[8.5px] text-gray-700 italic font-sans">{chg.description}</div>
                         </td>
                         <td className="border border-black p-2 text-center font-bold text-black font-mono">${chg.fine.toLocaleString()}</td>

@@ -16,6 +16,7 @@ export const PenalCodeEditor: React.FC = () => {
   const [editDescription, setEditDescription] = useState('');
   const [editFine, setEditFine] = useState(0);
   const [editJailTime, setEditJailTime] = useState(0);
+  const [editCourtRequired, setEditCourtRequired] = useState(false);
 
   // New penal code state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -25,6 +26,7 @@ export const PenalCodeEditor: React.FC = () => {
   const [newDescription, setNewDescription] = useState('');
   const [newFine, setNewFine] = useState(0);
   const [newJailTime, setNewJailTime] = useState(0);
+  const [newCourtRequired, setNewCourtRequired] = useState(false);
 
   const categories: string[] = ['All', ...Array.from(new Set(penalCodes.map((c) => c.category)) as Set<string>)];
 
@@ -45,6 +47,7 @@ export const PenalCodeEditor: React.FC = () => {
     setEditDescription(charge.description);
     setEditFine(charge.fine);
     setEditJailTime(charge.jailTime);
+    setEditCourtRequired(Boolean(charge.courtRequired));
     setShowAddForm(false);
   };
 
@@ -58,6 +61,7 @@ export const PenalCodeEditor: React.FC = () => {
       description: editDescription,
       fine: editFine,
       jailTime: editJailTime,
+      courtRequired: editCourtRequired,
     });
 
     setEditingCode(null);
@@ -80,6 +84,7 @@ export const PenalCodeEditor: React.FC = () => {
       description: newDescription.trim(),
       fine: Number(newFine),
       jailTime: Number(newJailTime),
+      courtRequired: newCourtRequired,
     });
 
     // Reset Form
@@ -88,6 +93,7 @@ export const PenalCodeEditor: React.FC = () => {
     setNewDescription('');
     setNewFine(0);
     setNewJailTime(0);
+    setNewCourtRequired(false);
     setShowAddForm(false);
   };
 
@@ -173,6 +179,12 @@ export const PenalCodeEditor: React.FC = () => {
                         {c.code}
                       </span>
                       <h4 className="text-xs font-bold text-slate-200">{c.title}</h4>
+                      {c.courtRequired && (
+                        <span className="inline-flex items-center gap-1 bg-amber-500/15 border border-amber-500/30 text-amber-300 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase">
+                          <Scale className="w-3 h-3" />
+                          Sidang
+                        </span>
+                      )}
                       <span className="text-[10px] text-sky-500 uppercase font-semibold">({c.category})</span>
                     </div>
                     <p className="text-[11px] text-slate-400 font-sans leading-relaxed">{c.description}</p>
@@ -270,6 +282,17 @@ export const PenalCodeEditor: React.FC = () => {
                 required
               />
             </div>
+
+            <label className="flex items-center gap-2 text-[10px] text-amber-300 font-bold uppercase cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editCourtRequired}
+                onChange={(e) => setEditCourtRequired(e.target.checked)}
+                className="accent-amber-500"
+              />
+              <Scale className="w-3.5 h-3.5" />
+              Dibawa ke Court / Sidang
+            </label>
 
             <div className="flex justify-end space-x-2 pt-2 border-t border-slate-800/60">
               <button
@@ -371,6 +394,17 @@ export const PenalCodeEditor: React.FC = () => {
                 required
               />
             </div>
+
+            <label className="flex items-center gap-2 text-[10px] text-amber-300 font-bold uppercase cursor-pointer">
+              <input
+                type="checkbox"
+                checked={newCourtRequired}
+                onChange={(e) => setNewCourtRequired(e.target.checked)}
+                className="accent-amber-500"
+              />
+              <Scale className="w-3.5 h-3.5" />
+              Dibawa ke Court / Sidang
+            </label>
 
             <div className="flex justify-end space-x-2 pt-2 border-t border-slate-800/60 font-mono">
               <button

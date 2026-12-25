@@ -5,6 +5,7 @@ import { FileText, Search, Calendar, Users, Shield, Scale, DollarSign, Clock, Ch
 import { motion, AnimatePresence } from 'motion/react';
 import { CriminalReport, OfficerRank } from '../types';
 import { copyToClipboard } from '../lib/clipboard';
+import { reportDescriptionToHtml, reportDescriptionToText } from '../lib/reportDescription';
 import lspdLogo from '../assets/images/lspd_logo_1781980741624.jpg';
 
 interface CasesArchiveProps {
@@ -48,7 +49,7 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
     const matchesQuery = 
       rep.title.toLowerCase().includes(query) ||
       rep.id.toLowerCase().includes(query) ||
-      rep.description.toLowerCase().includes(query) ||
+      reportDescriptionToText(rep.description).toLowerCase().includes(query) ||
       rep.suspectName.toLowerCase().includes(query) ||
       rep.officerName.toLowerCase().includes(query) ||
       rep.officerBadge.toLowerCase().includes(query);
@@ -438,7 +439,10 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
                                 key={idx}
                                 className="bg-slate-900 border border-slate-800 rounded p-2 flex flex-col font-mono text-[10.5px] text-slate-300 min-w-[150px] relative"
                               >
-                                <span className="font-bold text-slate-200 truncate">{ch.title}</span>
+                                <span className="flex items-center gap-1 font-bold text-slate-200 truncate">
+                                  {ch.title}
+                                  {ch.courtRequired && <span className="text-amber-300 text-[8px] uppercase shrink-0">Sidang</span>}
+                                </span>
                                 <span className="text-[9px] text-slate-500 truncate mb-1">{ch.category}</span>
                                 <div className="flex justify-between border-t border-slate-950 pt-1 mt-auto text-[9.5px]">
                                   <span className="text-red-400 font-bold">${ch.fine.toLocaleString()}</span>
@@ -452,7 +456,10 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
                         {/* Description Chronology */}
                         <div className="space-y-1 bg-slate-900/20 border border-slate-900 p-4 rounded-lg">
                           <span className="text-[10px] text-slate-500 font-mono uppercase tracking-wider block mb-1">BERITA ACARA KRONOLOGI (BAP):</span>
-                          <p className="text-xs text-slate-300 font-sans leading-relaxed whitespace-pre-wrap">{rep.description}</p>
+                          <div
+                            className="text-xs text-slate-300 font-sans leading-relaxed whitespace-pre-wrap"
+                            dangerouslySetInnerHTML={{ __html: reportDescriptionToHtml(rep.description) }}
+                          />
                         </div>
 
                         {/* GALLERY OR SINGLE IMAGE DISPLAY */}
@@ -702,9 +709,10 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
             <h3 className="font-bold text-[10px] border-b border-black pb-1 mb-2 uppercase tracking-wide text-black font-mono">
               KRONOLOGIS / DESKRIPSI KEJADIAN:
             </h3>
-            <div className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black">
-              {reportToPrint.description || 'Tidak ada uraian kronologis tertulis.'}
-            </div>
+            <div
+              className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black"
+              dangerouslySetInnerHTML={{ __html: reportDescriptionToHtml(reportToPrint.description || 'Tidak ada uraian kronologis tertulis.') }}
+            />
           </div>
 
           {/* Daftar Dakwaan / Tuntutan Hukum */}
@@ -727,7 +735,10 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
                     <tr key={idx} className="border-b border-black text-black">
                       <td className="border border-black p-2 text-center text-black font-mono">{idx + 1}</td>
                       <td className="border border-black p-2 text-left text-black">
-                        <div className="font-bold text-black font-mono">{chg.title}</div>
+                        <div className="font-bold text-black font-mono">
+                          {chg.title}
+                          {chg.courtRequired && <span className="ml-2 text-[8px] uppercase">Dibawa ke sidang</span>}
+                        </div>
                         <div className="text-[8.5px] text-gray-700 italic font-sans">{chg.description}</div>
                       </td>
                       <td className="border border-black p-2 text-center font-bold text-black font-mono">${chg.fine.toLocaleString()}</td>
@@ -840,7 +851,7 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  const text = `=== LOS SANTOS POLICE DEPARTMENT ===\nSISTEM INTEGRASI REKOR KEPOLISIAN - MOBILE DATA TERMINAL\n\nBERITA ACARA PEMERIKSAAN KASUS\nID Dokumen: ${reportToPrint.id}\nJudul Kasus: ${reportToPrint.title}\nTanggal Input: ${new Date(reportToPrint.date).toLocaleString('id-ID')}\nTipe Berkas: ${reportToPrint.type === 'Citizen' ? 'Laporan Warga' : 'Laporan Petugas (LSPD)'}\n\nMETADATA PIHAK TERKAIT\nTersangka: ${reportToPrint.suspectName}\nPenyidik: ${reportToPrint.officerName} (LSPD-${reportToPrint.officerBadge})\nPelapor: ${reportToPrint.reporterName || 'Saksi / Laporan Warga'}\nStatus Hukum: ${reportToPrint.status || 'Selesai'}\n\nKRONOLOGIS / DESKRIPSI KEJADIAN\n${reportToPrint.description || 'Tidak ada uraian kronologis tertulis.'}\n\nDAFTAR TUNTUTAN\n${reportToPrint.charges && reportToPrint.charges.length > 0 ? reportToPrint.charges.map((chg, idx) => `${idx + 1}. ${chg.title} - Denda: $${chg.fine} - Kurungan: ${chg.jailTime} Menit`).join('\n') : 'Tidak ada'}\n\nTOTAL DENDA: $${reportToPrint.totalFine.toLocaleString()}\nTOTAL KURUNGAN: ${reportToPrint.totalJailTime} Bulan/Menit\n===================================`;
+                  const text = `=== LOS SANTOS POLICE DEPARTMENT ===\nSISTEM INTEGRASI REKOR KEPOLISIAN - MOBILE DATA TERMINAL\n\nBERITA ACARA PEMERIKSAAN KASUS\nID Dokumen: ${reportToPrint.id}\nJudul Kasus: ${reportToPrint.title}\nTanggal Input: ${new Date(reportToPrint.date).toLocaleString('id-ID')}\nTipe Berkas: ${reportToPrint.type === 'Citizen' ? 'Laporan Warga' : 'Laporan Petugas (LSPD)'}\n\nMETADATA PIHAK TERKAIT\nTersangka: ${reportToPrint.suspectName}\nPenyidik: ${reportToPrint.officerName} (LSPD-${reportToPrint.officerBadge})\nPelapor: ${reportToPrint.reporterName || 'Saksi / Laporan Warga'}\nStatus Hukum: ${reportToPrint.status || 'Selesai'}\n                  \nKRONOLOGIS / DESKRIPSI KEJADIAN\n${reportDescriptionToText(reportToPrint.description) || 'Tidak ada uraian kronologis tertulis.'}\n\nDAFTAR TUNTUTAN\n                  ${reportToPrint.charges && reportToPrint.charges.length > 0 ? reportToPrint.charges.map((chg, idx) => `${idx + 1}. ${chg.title}${chg.courtRequired ? ' - Dibawa ke sidang' : ''} - Denda: $${chg.fine} - Kurungan: ${chg.jailTime} Menit`).join('\n') : 'Tidak ada'}\n\nTOTAL DENDA: $${reportToPrint.totalFine.toLocaleString()}\nTOTAL KURUNGAN: ${reportToPrint.totalJailTime} Bulan/Menit\n===================================`;
                   const copied = await copyToClipboard(text);
                   if (copied) {
                     setCopiedSuccess(true);
@@ -972,9 +983,10 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
               <h3 className="font-bold text-[10px] border-b border-black pb-1 mb-2 uppercase tracking-wide text-black font-mono">
                 KRONOLOGIS / DESKRIPSI KEJADIAN:
               </h3>
-              <div className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black">
-                {reportToPrint.description || 'Tidak ada uraian kronologis tertulis.'}
-              </div>
+              <div
+                className="border border-black p-3.5 bg-gray-50/60 rounded text-[10.5px] whitespace-pre-wrap leading-relaxed font-sans min-h-[90px] text-justify text-black"
+                dangerouslySetInnerHTML={{ __html: reportDescriptionToHtml(reportToPrint.description || 'Tidak ada uraian kronologis tertulis.') }}
+              />
             </div>
 
             {/* Daftar Dakwaan / Tuntutan Hukum */}
@@ -997,7 +1009,10 @@ export const CasesArchive: React.FC<CasesArchiveProps> = ({
                       <tr key={idx} className="border-b border-black text-black">
                         <td className="border border-black p-2 text-center text-black font-mono">{idx + 1}</td>
                         <td className="border border-black p-2 text-left text-black">
-                          <div className="font-bold text-black font-mono">{chg.title}</div>
+                          <div className="font-bold text-black font-mono">
+                            {chg.title}
+                            {chg.courtRequired && <span className="ml-2 text-[8px] uppercase">Dibawa ke sidang</span>}
+                          </div>
                           <div className="text-[8.5px] text-gray-650 italic font-sans">{chg.description}</div>
                         </td>
                         <td className="border border-black p-2 text-center font-bold text-black font-mono">${chg.fine.toLocaleString()}</td>

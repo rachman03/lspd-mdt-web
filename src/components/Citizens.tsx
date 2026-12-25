@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useMdt } from '../context/MdtContext';
+import { reportDescriptionToText } from '../lib/reportDescription';
 import { Citizen, LicenseStatus, OfficerRank } from '../types';
 import { Search, UserPlus, AlertOctagon, CheckCircle2, XCircle, FileText, BadgeAlert, Plus, Car, Phone, Calendar, User, Save, Edit, Trash2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -598,7 +599,7 @@ export const Citizens: React.FC<CitizensProps> = ({ selectedId, setSelectedId, s
                             <p className="text-[10px] text-slate-500">
                               Oleh: <span className="text-slate-300 font-bold">{rep.officerName} ({rep.officerBadge})</span> | {new Date(rep.date).toLocaleDateString('id-ID')}
                             </p>
-                            <p className="text-[10px] text-slate-400 line-clamp-1">{rep.description}</p>
+                            <p className="text-[10px] text-slate-400 line-clamp-1">{reportDescriptionToText(rep.description)}</p>
                             
                             {/* Compact inline thumbnail gallery */}
                             {((rep.evidenceImages && rep.evidenceImages.length > 0) || rep.imageUrl) && (

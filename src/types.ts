@@ -74,6 +74,7 @@ export interface Charge {
   fine: number; // in $
   jailTime: number; // in months/minutes
   description: string;
+  courtRequired?: boolean;
 }
 
 export interface EvidenceImage {
